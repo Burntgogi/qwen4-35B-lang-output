@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Strata 0.1.75.1에서 Qwen4의 한자·키릴 누출을 0%로 막는 인터랙티브 가이드">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-pGVR3KICPMFeVDkeqw8lxUF5uSsy/FGC1ehHESRH5LI='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>qwen4-35B-lang-output · Strata용 Qwen4 다국어 출력 정책</title>
+<style>
+:root {
+  color-scheme: light;
+  --paper: #f4f6f1;
+  --white: #ffffff;
+  --ink: #15221c;
+  --muted: #4b5e54;
+  --line: #d6e0d8;
+  --green: #0f664b;
+  --green-dark: #0a4b37;
+  --mint: #e5f3ea;
+  --mint-soft: #f0f7f2;
+  --terminal: #122019;
+  --terminal-text: #e8f5ee;
+  --amber: #8a4412;
+  --sand: #fff3e3;
+  --red: #b42318;
+  --red-bg: #fef3f2;
+  --blue: #1d4ed8;
+  --radius: 14px;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+  font-size: 15px;
+  line-height: 1.6;
+  word-break: keep-all;
+}
+a { color: var(--green); text-underline-offset: 0.2em; }
+button, input, select { font: inherit; }
+button { cursor: pointer; }
+code, pre, .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
+.frame { max-width: 1140px; margin-inline: auto; padding-inline: 24px; }
+.top { border-bottom: 1px solid var(--line); background: var(--white); position: sticky; top: 0; z-index: 10; }
+.top .frame { display: flex; justify-content: space-between; align-items: center; min-height: 60px; gap: 16px; flex-wrap: wrap; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 750; font-size: 0.94rem; letter-spacing: -0.02em; }
+.brand-icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--green); color: #fff; font-weight: 800; font-size: 0.9rem; }
+.nav { display: flex; align-items: center; gap: 18px; font-size: 0.86rem; font-weight: 650; flex-wrap: wrap; }
+.nav a { text-decoration: none; color: var(--muted); }
+.nav a:hover { color: var(--green); }
+.lang-pill { padding: 4px 10px; border-radius: 999px; background: var(--mint); color: var(--green-dark) !important; font-weight: 700; }
+
+.hero { padding-block: 42px 28px; display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 36px; align-items: center; }
+.overline { margin: 0 0 10px; color: var(--green); font-size: 0.78rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; }
+h1 { margin: 0 0 14px; font-size: clamp(2rem, 4.2vw, 3.1rem); line-height: 1.14; letter-spacing: -0.04em; }
+h2 { margin: 0 0 8px; font-size: 1.48rem; letter-spacing: -0.03em; }
+h3 { margin: 0 0 6px; font-size: 1.05rem; letter-spacing: -0.02em; }
+.lead { margin: 0 0 20px; color: var(--muted); font-size: 1.02rem; max-width: 54ch; }
+.cta-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.btn-primary { display: inline-block; padding: 9px 16px; border-radius: 9px; background: var(--green); color: #fff; text-decoration: none; font-weight: 700; font-size: 0.9rem; }
+.btn-ghost { display: inline-block; padding: 9px 16px; border-radius: 9px; border: 1px solid var(--line); background: var(--white); color: var(--ink); text-decoration: none; font-weight: 650; font-size: 0.9rem; }
+
+.kpi-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.kpi { background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+.kpi-lbl { font-size: 0.76rem; color: var(--muted); font-weight: 650; }
+.kpi-val { font-size: 1.65rem; font-weight: 800; color: var(--green); letter-spacing: -0.03em; margin: 2px 0; }
+.kpi-sub { font-size: 0.76rem; color: var(--muted); }
+
+section.block { padding-block: 26px; }
+.sec-desc { color: var(--muted); margin: 0 0 18px; max-width: 72ch; }
+.card { background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; }
+
+/* Interactive Pipeline */
+.pipe-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+.pipe-btn { text-align: left; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--mint-soft); color: var(--ink); transition: border-color 0.15s, background 0.15s; }
+.pipe-btn strong { display: block; font-size: 0.84rem; margin-bottom: 2px; }
+.pipe-btn small { display: block; font-size: 0.74rem; color: var(--muted); }
+.pipe-btn[aria-selected="true"] { background: var(--green); border-color: var(--green); color: #fff; }
+.pipe-btn[aria-selected="true"] small { color: #d4efe3; }
+.pipe-detail { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 16px; align-items: start; padding-top: 12px; border-top: 1px solid var(--line); }
+.code-pill { background: var(--terminal); color: var(--terminal-text); padding: 12px 14px; border-radius: 10px; font-size: 0.8rem; line-height: 1.55; overflow-x: auto; white-space: pre-wrap; }
+
+/* MTHR Simulator */
+.sim-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
+.presets { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.preset-btn { padding: 6px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--mint-soft); color: var(--green-dark); font-size: 0.8rem; font-weight: 700; }
+.preset-btn:hover { background: var(--mint); }
+.slider-row { margin-bottom: 11px; }
+.slider-head { display: flex; justify-content: space-between; font-size: 0.82rem; font-weight: 650; margin-bottom: 3px; }
+.slider-row input[type="range"] { width: 100%; accent-color: var(--green); }
+.bar-item { margin-bottom: 10px; }
+.bar-lbl { display: flex; justify-content: space-between; font-size: 0.82rem; margin-bottom: 4px; }
+.bar-track { height: 14px; background: #e9efe9; border-radius: 6px; overflow: hidden; }
+.bar-fill { height: 100%; border-radius: 6px; transition: width 0.15s; }
+.fill-forbid { background: var(--red); }
+.fill-en { background: #64748b; }
+.fill-ko { background: var(--green); }
+.verdict-box { margin-top: 12px; padding: 11px 14px; border-radius: 10px; font-size: 0.85rem; font-weight: 650; background: var(--mint); color: var(--green-dark); border: 1px solid #b7dfc7; }
+.verdict-box.warn { background: var(--sand); color: var(--amber); border-color: #f0d1a8; }
+
+/* Benchmarks & Languages */
+.bench-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.seg { display: inline-flex; gap: 6px; background: var(--mint-soft); padding: 4px; border-radius: 10px; border: 1px solid var(--line); }
+.seg button { border: 0; background: transparent; padding: 6px 12px; border-radius: 7px; font-size: 0.82rem; font-weight: 700; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--white); color: var(--green-dark); box-shadow: 0 1px 2px rgba(0,0,0,0.06); }
+.bench-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.metric-card { background: var(--mint-soft); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+.m-bar-row { display: grid; grid-template-columns: 46px 1fr 78px; gap: 8px; align-items: center; font-size: 0.8rem; margin-top: 6px; }
+.lang-pills { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
+.lpill { padding: 4px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; background: var(--mint); color: var(--green-dark); border: 1px solid #c5e2d0; }
+.lpill.opt { background: var(--white); color: var(--muted); border-color: var(--line); }
+
+/* Command Generator */
+.cmd-grid { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 18px; align-items: start; }
+.field { display: block; font-size: 0.8rem; font-weight: 700; margin-bottom: 9px; }
+.field input { display: block; width: 100%; height: 34px; margin-top: 3px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 7px; background: #fafcf9; font-size: 0.78rem; }
+.field-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding-bottom: 10px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+.tabs button { border: 0; border-radius: 8px; padding: 8px 6px; background: transparent; color: var(--muted); font-size: 0.84rem; font-weight: 700; }
+.tabs button[aria-selected="true"] { background: var(--mint); color: var(--green-dark); }
+.terminal { background: var(--terminal); color: var(--terminal-text); border-radius: 11px; overflow: hidden; }
+.term-top { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-bottom: 1px solid #2b4539; font-size: 0.78rem; color: #b9decb; }
+.copy-btn { border: 1px solid #486b5b; background: #21392d; color: #fff; border-radius: 6px; padding: 3px 10px; font-size: 0.76rem; font-weight: 700; }
+.terminal pre { margin: 0; padding: 13px; overflow-x: auto; font-size: 0.78rem; line-height: 1.58; }
+.copy-status { margin: 6px 0 0; min-height: 1.3em; font-size: 0.8rem; color: var(--green); font-weight: 650; }
+
+footer { margin-top: 28px; border-top: 1px solid var(--line); padding-block: 18px 30px; color: var(--muted); font-size: 0.82rem; }
+footer .frame { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+
+@media (max-width: 860px) {
+  .hero, .pipe-detail, .sim-grid, .bench-cols, .cmd-grid { grid-template-columns: 1fr; }
+  .pipe-steps { grid-template-columns: repeat(2, 1fr); }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="frame">
+    <div class="brand"><span class="brand-icon" aria-hidden="true">Q4</span> qwen4-35B-lang-output · Strata</div>
+    <nav class="nav">
+      <a href="#arch">작동 구조</a>
+      <a href="#sim">MTHR 시뮬레이터</a>
+      <a href="#bench">실측 결과</a>
+      <a href="#setup">설치·롤백</a>
+      <a class="lang-pill" href="index.html">English</a>
+    </nav>
+  </div>
+</header>
+
+<main class="frame">
+  <section class="hero">
+    <div>
+      <p class="overline mono">STRATA 0.1.75.1 · v0.2.0 · 15개 언어</p>
+      <h1>가중치 변경 없이<br>이질 문자 누출 0%</h1>
+      <p class="lead">UTF-8 바이트 DFA, GPU L2 상주 비트셋, Theorem 4 Greedy Fast-Path, Margin-Aware MTHR을 결합해 Qwen4-35B-A3B의 한자·키릴 혼입을 0%로 차단하면서 원본 속도의 99.1~100.5%를 유지합니다.</p>
+      <div class="cta-row">
+        <a class="btn-primary" href="#arch">구조 살펴보기</a>
+        <a class="btn-ghost" href="assets/infographic-ko.png">1장 인포그래픽 보기</a>
+      </div>
+    </div>
+    <div class="kpi-grid">
+      <div class="kpi"><div class="kpi-lbl">Dual 3090 Greedy 속도</div><div class="kpi-val mono">99.05%</div><div class="kpi-sub mono">191.09 / 192.92 tok/s · Fast-Path 99.8%</div></div>
+      <div class="kpi"><div class="kpi-lbl">Dual 3090 Sampled 속도</div><div class="kpi-val mono">100.45%</div><div class="kpi-sub mono">192.88 / 192.01 tok/s · 0% overhead</div></div>
+      <div class="kpi"><div class="kpi-lbl">AUTO 누출 (한자·키릴)</div><div class="kpi-val mono">0 / 0</div><div class="kpi-sub">OFF 장문에서 최대 한자 10자 누출</div></div>
+      <div class="kpi"><div class="kpi-lbl">지원 프로파일 (UCD 17.0)</div><div class="kpi-val mono">15</div><div class="kpi-sub">Q8/Q6 재학습 없이 <124 KiB 공용</div></div>
+    </div>
+  </section>
+
+  <section class="block" id="arch">
+    <h2>1. 인터랙티브 파이프라인 구조</h2>
+    <p class="sec-desc">각 단계를 클릭해 바이트 단위 UTF-8 검증, Theorem 4 생략 조건, GPU L2 비트셋과 커밋 배리어 동작을 확인하세요.</p>
+    <div class="card">
+      <div class="pipe-steps" role="tablist">
+        <button class="pipe-btn" type="button" role="tab" aria-selected="true"><strong>1. 요청 라우팅</strong><small>lang_allow 생성</small></button><button class="pipe-btn" type="button" role="tab" aria-selected="false"><strong>2. UTF-8 DFA</strong><small>248K 바이트 상태</small></button><button class="pipe-btn" type="button" role="tab" aria-selected="false"><strong>3. Theorem 4</strong><small>Greedy ~99.8% 생략</small></button><button class="pipe-btn" type="button" role="tab" aria-selected="false"><strong>4. GPU L2+MTHR</strong><small>0 PCIe · 3패스</small></button><button class="pipe-btn" type="button" role="tab" aria-selected="false"><strong>5. 배리어·가드</strong><small>이중 Fail-Closed</small></button>
+      </div>
+      <div class="pipe-detail">
+        <div>
+          <h3 id="st-title"></h3>
+          <p id="st-body" style="color:var(--muted);margin:6px 0 0;"></p>
+        </div>
+        <div class="code-pill mono" id="st-code"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="sim">
+    <h2>2. Margin-Aware MTHR 라이브 시뮬레이터</h2>
+    <p class="sec-desc">한자 스파이크(예: '累计')를 차단할 때 어색한 영어('total') 대신 자연스러운 한국어('누')를 복원하면서도, 정상 영어 기술어('HTTP')는 전혀 건드리지 않는 조건(max_forbid > max_valid + margin)을 직접 실험해 보세요.</p>
+    <div class="card sim-grid">
+      <div>
+        <div class="presets">
+          <button class="preset-btn" type="button" data-han="12.0" data-en="4.2" data-ko="3.5" data-margin="0.5" data-delta="2.0">한자 누출 스파이크 ('累计')</button>
+          <button class="preset-btn" type="button" data-han="2.0" data-en="11.0" data-ko="10.5" data-margin="0.5" data-delta="2.0">정상 영어 기술어 ('HTTP')</button>
+          <button class="preset-btn" type="button" data-han="8.3" data-en="8.0" data-ko="7.5" data-margin="0.5" data-delta="2.0">근소한 스파이크 (<= margin)</button>
+        </div>
+        <div class="slider-row"><div class="slider-head"><span>Forbidden Han ('累计') logit</span><span class="mono" id="v-han">12.0</span></div><input id="sl-han" type="range" min="0" max="15" step="0.1" value="12.0"></div>
+        <div class="slider-row"><div class="slider-head"><span>Valid Latin ('total' / 'HTTP') logit</span><span class="mono" id="v-en">4.2</span></div><input id="sl-en" type="range" min="0" max="15" step="0.1" value="4.2"></div>
+        <div class="slider-row"><div class="slider-head"><span>Valid Hangul ('누') logit</span><span class="mono" id="v-ko">3.5</span></div><input id="sl-ko" type="range" min="0" max="15" step="0.1" value="3.5"></div>
+        <div class="slider-row"><div class="slider-head"><span>MTHR Margin threshold</span><span class="mono" id="v-margin">0.5</span></div><input id="sl-margin" type="range" min="0" max="3" step="0.1" value="0.5"></div>
+        <div class="slider-row"><div class="slider-head"><span>MTHR Boost delta</span><span class="mono" id="v-delta">+2.0</span></div><input id="sl-delta" type="range" min="0" max="4" step="0.1" value="2.0"></div>
+      </div>
+      <div>
+        <div class="bar-item"><div class="bar-lbl"><strong>Forbidden ('累计')</strong><span class="mono" id="bv-han"></span></div><div class="bar-track"><div class="bar-fill fill-forbid" id="b-han"></div></div></div>
+        <div class="bar-item"><div class="bar-lbl"><strong>Valid Latin ('total' / 'HTTP')</strong><span class="mono" id="bv-en"></span></div><div class="bar-track"><div class="bar-fill fill-en" id="b-en"></div></div></div>
+        <div class="bar-item"><div class="bar-lbl"><strong>Valid Hangul ('누')</strong><span class="mono" id="bv-ko"></span></div><div class="bar-track"><div class="bar-fill fill-ko" id="b-ko"></div></div></div>
+        <div class="verdict-box" id="sim-verdict" role="status"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="bench">
+    <h2>3. 실서버 검증 결과 & 15개 언어 매트릭스</h2>
+    <p class="sec-desc">외부 판정기(benchmarks/live_audit.py)로 Q8_K_XL 및 Q6_K_XL 실서버에서 측정한 값입니다.</p>
+    <div class="card">
+      <div class="bench-head">
+        <strong id="b-title"></strong>
+        <div class="seg">
+          <button class="bench-btn" type="button" data-srv="q8" aria-pressed="true">Dual RTX 3090 (Q8_K_XL)</button>
+          <button class="bench-btn" type="button" data-srv="q6" aria-pressed="false">3070 Ti + 3070 (Q6_K_XL)</button>
+        </div>
+      </div>
+      <div class="bench-cols">
+        <div class="metric-card">
+          <div style="display:flex;justify-content:space-between;font-weight:700;font-size:0.86rem;"><span>Greedy (temp=0.0 · Theorem 4)</span><span class="mono" style="color:var(--green);" id="b-gratio"></span></div>
+          <div class="m-bar-row mono"><span>OFF</span><div class="bar-track"><div class="bar-fill fill-en" id="b-goff"></div></div><span id="b-goff-v"></span></div>
+          <div class="m-bar-row mono"><span>AUTO</span><div class="bar-track"><div class="bar-fill fill-ko" id="b-gauto"></div></div><span id="b-gauto-v"></span></div>
+        </div>
+        <div class="metric-card">
+          <div style="display:flex;justify-content:space-between;font-weight:700;font-size:0.86rem;"><span>Sampled (temp=0.6 · GPU L2 + MTHR)</span><span class="mono" style="color:var(--green);" id="b-sratio"></span></div>
+          <div class="m-bar-row mono"><span>OFF</span><div class="bar-track"><div class="bar-fill fill-en" id="b-soff"></div></div><span id="b-soff-v"></span></div>
+          <div class="m-bar-row mono"><span>AUTO</span><div class="bar-track"><div class="bar-fill fill-ko" id="b-sauto"></div></div><span id="b-sauto-v"></span></div>
+        </div>
+      </div>
+      <p id="b-note" style="margin:12px 0 0;font-size:0.84rem;color:var(--muted);"></p>
+      <div class="lang-pills">
+        <span class="lpill">ko (Hang+Latn)</span>
+        <span class="lpill">en (Latn)</span>
+        <span class="lpill">ru (Cyrl+Latn)</span>
+        <span class="lpill">ja (Hani+Kana+Latn)</span>
+        <span class="lpill">zh-Hans</span>
+        <span class="lpill">zh-Hant</span>
+        <span class="lpill opt">de</span>
+        <span class="lpill opt">pl</span>
+        <span class="lpill opt">fr</span>
+        <span class="lpill opt">es</span>
+        <span class="lpill opt">vi</span>
+        <span class="lpill opt">sr-Latn</span>
+        <span class="lpill opt">uk</span>
+        <span class="lpill opt">sr-Cyrl</span>
+        <span class="lpill opt">ru-strict-script</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="setup">
+    <h2>4. 설치 · 빌드 · 검증 · 롤백 명령 생성기</h2>
+    <p class="sec-desc">입력한 경로는 브라우저 메모리에서만 조합되며 외부 전송이나 저장이 없습니다.</p>
+    <div class="card cmd-grid">
+      <div>
+        <label class="field">Strata Checkout<input id="in-strata" value="/path/to/Strata" autocomplete="off" spellcheck="false"></label>
+        <label class="field">Qwen4 Pack<input id="in-pack" value="/path/to/qwen4-pack" autocomplete="off" spellcheck="false"></label>
+        <label class="field">Runtime Dir<input id="in-runtime" value="$HOME/.local/share/qwen4-35B-lang-output/v0.2.0" autocomplete="off" spellcheck="false"></label>
+        <div class="field-2">
+          <label class="field">Port<input id="in-port" value="18086" autocomplete="off"></label>
+          <label class="field">CUDA Arch<input id="in-arch" value="86" autocomplete="off"></label>
+        </div>
+        <label class="field">Profiles<input id="in-profiles" value="ko,en,ru,ja,zh-Hans,zh-Hant" autocomplete="off" spellcheck="false"></label>
+      </div>
+      <div>
+        <div class="tabs" role="tablist">
+          <button class="tab-btn" type="button" role="tab" data-tab="prepare" aria-selected="true">1. 준비</button><button class="tab-btn" type="button" role="tab" data-tab="build" aria-selected="false">2. 빌드·환경</button><button class="tab-btn" type="button" role="tab" data-tab="verify" aria-selected="false">3. 검증</button><button class="tab-btn" type="button" role="tab" data-tab="rollback" aria-selected="false">4. 롤백</button>
+        </div>
+        <div class="terminal">
+          <div class="term-top"><span>Bash</span><button class="copy-btn" type="button" id="copy-cmd">Copy</button></div>
+          <pre><code id="cmd-out"></code></pre>
+        </div>
+        <p class="copy-status" id="copy-status" role="status"></p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="frame">
+    <span>qwen4-35B-lang-output v0.2.0 · Apache-2.0 (Strata MIT 공지 포함)</span>
+    <span><a href="security-audit.ko.md">보안 감사</a> · <a href="workflow.md">Flowcharts</a> · <a href="../README.md">README</a></span>
+  </div>
+</footer>
+<script>
+(function() {
+  
+        const STAGES = [
+          {
+            btn: ["1. 요청 라우팅", "lang_allow 동적 생성"],
+            title: "Service.prepare() · 언어 판별 & 제어 토큰/인용 리터럴 허용",
+            body: "요청의 language_policy, 지시문, 원문 언어를 판별합니다. tools가 있으면 <tool_call>/<\/tool_call>, thinking이면 <think>/<\/think> 토큰 ID를 토크나이저에서 동적 조회해 lang_allow에 넣습니다. 인용 요청('累计', '事项')의 유효 UTF-8 토큰만 예외 허용하고, 나머지 25,000+ 한자·키릴 문자는 계속 차단합니다.",
+            code: "X-Strata-Lang-Policy: strict;profile=ko\nlang_profile=ko lang_mthr=2.00 lang_margin=0.50\nlang_allow=248058,248059,248068,248069"
+          },
+          {
+            btn: ["2. UTF-8 바이트 DFA", "248,320 토큰 분해"],
+            title: "UCD 17.0.0 기반 바이트 상태기계 (토큰 231 공유 문제 해결)",
+            body: "Qwen4의 토큰 231(0x89)은 32481(0xED 0x99) 뒤에서 한글 '홉'을 완성하지만, 95724(0xE4 0xB8) 뒤에서는 한자 '三'을 완성합니다. DFA가 직전 바이트 상태를 추적해 한글 경로에서만 231을 허용하고 한자 선행 바이트는 루트에서 원천 차단합니다. 테이블 크기는 124 KiB 미만이며 Q8·Q6 간 그대로 재사용됩니다.",
+            code: "Root(0) --[32481: ED 99]--> MidHangul --[231: 89]--> '홉' (ALLOWED)\nRoot(0) --[95724: E4 B8]--> BLOCKED (Han lead bytes)\nRoot(0) --[  231: 89   ]--> BLOCKED (orphan continuation)"
+          },
+          {
+            btn: ["3. Theorem 4", "Greedy ~99.8% 생략"],
+            title: "Greedy Optimistic Fast-Path (수학적 무손실 0 us 경로)",
+            body: "페널티 없는 Greedy 디코딩에서 Strata의 CUDA 그래프가 이미 계산한 h_out[0..T-1]이 전 행 유효하다면, 유효 집합 내 최댓값 = 전체 최댓값이며 max_forbid <= max_valid이므로 MTHR도 발동할 수 없습니다. 248,320 FP32 로짓 전개와 GPU 마스킹 커널 3개를 통째로 생략합니다.",
+            code: "// verify.cpp (run & pl_finish)\nif (!sampled && hist_d_ == nullptr &&\n    greedy_fast_path_all_valid(*q4lp_win, h_out_, T)) {\n    // Skip ensure_full_logits + 3 GPU kernels (~0.00 us)\n}"
+          },
+          {
+            btn: ["4. GPU L2 + MTHR", "0 PCIe · 3패스 커널"],
+            title: "L2 상주 비트셋 마스킹 + Margin-Aware MTHR + 센티넬",
+            body: "샘플링이거나 금지 토큰이 1순위로 뜬 희귀 스텝에서만 실행됩니다. 루트 비트셋(<=124 KiB)은 GPU L2에 1회 업로드 후 스텝당 PCIe 전송 0바이트로 동작합니다. 금지 토큰이 유효 1순위를 margin(0.5) 초과로 앞설 때만 대상 언어 토큰에 +2.0 부스트를 걸고, 빈 집합(-1)·NaN(-2)은 센티넬 커널이 잡습니다.",
+            code: "Pass 1: q4lp_mask_and_stats_indexed_kernel  (float4 vectorized)\nPass 2: q4lp_mthr_boost_indexed_kernel      (if mf > mv + margin)\nPass 3: q4lp_sentinel_guard_and_reset_kernel (-1/-2 + telemetry + GPU reset)"
+          },
+          {
+            btn: ["5. 커밋·스트림 가드", "이중 Fail-Closed"],
+            title: "KV 커밋 배리어 + VisibleStreamGuard + 라이브 텔레메트리",
+            body: "ver.commit()과 pl_commit_async() 직전에 커밋 배리어가 수락된 모든 토큰의 UTF-8 마감 거리와 정책 준수를 검증합니다. Python VisibleStreamGuard는 스트리밍 청크 분할과 무관하게 출력 문자와 인용 반복 상한(32회)을 확인하며, 요청 종료 시 GPU 텔레메트리를 로그로 기록합니다.",
+            code: "strata serve: q4lp profile=ko rows=230 fast_greedy=222 gpu_masked=8\n  forbid_top1_blocked=4 mthr_triggered=4 extra_allow=8 mthr=2.00 margin=0.50"
+          }
+        ];
+        const BENCH = {
+          q8: {
+            title: "Dual RTX 3090 (48 GB) · Qwen4-35B-A3B UD-Q8_K_XL",
+            gOff: 192.92, gAuto: 191.09, gRatio: "99.05%",
+            sOff: 192.01, sAuto: 192.88, sRatio: "100.45%",
+            note: "700토큰 장문(t=0.6): OFF 한자 최대 10자 누출 vs AUTO 0자 · Theorem 4 Fast-Path 99.78% 적중"
+          },
+          q6: {
+            title: "RTX 3070 Ti + RTX 3070 (16 GB) · Qwen4-35B-A3B UD-Q6_K_XL",
+            gOff: 77.31, gAuto: 73.15, gRatio: "94.62%",
+            sOff: 82.29, sAuto: 74.18, sRatio: "90.14%",
+            note: "700토큰 장문(t=0.6): OFF 한자 최대 9자 누출 vs AUTO 0자 · 16GB 부분 오프로드 PCIe 편차 존재(67–98 tok/s)"
+          }
+        };
+        const T_VERDICT_MTHR = (gap, margin, koFinal, enVal) =>
+          `MTHR 발동! (금지 우위 +${gap.toFixed(1)} > margin ${margin.toFixed(1)}) → 한국어 '누' 부스트 후 ${koFinal.toFixed(1)} vs 영어 ${enVal.toFixed(1)} → 자연스러운 한국어 선택`;
+        const T_VERDICT_NOMTHR_BLOCK = (gap, margin, winner) =>
+          `금지 토큰 차단, MTHR 미발동 (차이 +${gap.toFixed(1)} <= margin ${margin.toFixed(1)}) → 로짓 왜곡 없이 유효 1순위 '${winner}' 선택`;
+        const T_VERDICT_CLEAN = (winner) =>
+          `금지 토큰이 1순위가 아님 → MTHR 0% 개입, 정상 토큰 '${winner}' 그대로 통과 (Greedy 시 Theorem 4 Fast-Path)`;
+        const T_COPIED = "클립보드에 복사했습니다.";
+        
+
+  // 1. Pipeline Explorer
+  const stepBtns = Array.from(document.querySelectorAll('.pipe-btn'));
+  const stTitle = document.getElementById('st-title');
+  const stBody = document.getElementById('st-body');
+  const stCode = document.getElementById('st-code');
+  function selectStage(idx) {
+    const s = STAGES[idx] || STAGES[0];
+    stepBtns.forEach((b, i) => b.setAttribute('aria-selected', i === idx ? 'true' : 'false'));
+    stTitle.textContent = s.title;
+    stBody.textContent = s.body;
+    stCode.textContent = s.code;
+  }
+  stepBtns.forEach((b, i) => b.addEventListener('click', () => selectStage(i)));
+  selectStage(0);
+
+  // 2. MTHR Simulator
+  const slHan = document.getElementById('sl-han');
+  const slEn = document.getElementById('sl-en');
+  const slKo = document.getElementById('sl-ko');
+  const slMargin = document.getElementById('sl-margin');
+  const slDelta = document.getElementById('sl-delta');
+  function renderSim() {
+    const han = parseFloat(slHan.value);
+    const en = parseFloat(slEn.value);
+    const ko = parseFloat(slKo.value);
+    const margin = parseFloat(slMargin.value);
+    const delta = parseFloat(slDelta.value);
+    document.getElementById('v-han').textContent = han.toFixed(1);
+    document.getElementById('v-en').textContent = en.toFixed(1);
+    document.getElementById('v-ko').textContent = ko.toFixed(1);
+    document.getElementById('v-margin').textContent = margin.toFixed(1);
+    document.getElementById('v-delta').textContent = '+' + delta.toFixed(1);
+
+    const maxValid = Math.max(en, ko);
+    const gap = han - maxValid;
+    const fired = (delta > 0) && (gap > margin);
+    const koEff = fired ? (ko + delta) : ko;
+    const toPct = (v) => Math.max(4, Math.min(100, ((v + 2) / 18) * 100));
+
+    document.getElementById('b-han').style.width = toPct(han) + '%';
+    document.getElementById('b-en').style.width = toPct(en) + '%';
+    document.getElementById('b-ko').style.width = toPct(koEff) + '%';
+    document.getElementById('bv-han').textContent = han.toFixed(1) + ' -> -inf';
+    document.getElementById('bv-en').textContent = en.toFixed(1);
+    document.getElementById('bv-ko').textContent = fired ? (ko.toFixed(1) + ' + ' + delta.toFixed(1) + ' = ' + koEff.toFixed(1)) : ko.toFixed(1);
+
+    const vb = document.getElementById('sim-verdict');
+    const winner = koEff >= en ? "누 (Hangul)" : "total / HTTP (Latin)";
+    if (fired) {
+      vb.className = 'verdict-box';
+      vb.textContent = T_VERDICT_MTHR(gap, margin, koEff, en);
+    } else if (gap > 0) {
+      vb.className = 'verdict-box warn';
+      vb.textContent = T_VERDICT_NOMTHR_BLOCK(gap, margin, winner);
+    } else {
+      vb.className = 'verdict-box';
+      vb.textContent = T_VERDICT_CLEAN(winner);
+    }
+  }
+  [slHan, slEn, slKo, slMargin, slDelta].forEach((el) => el.addEventListener('input', renderSim));
+  document.querySelectorAll('.preset-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      slHan.value = btn.dataset.han;
+      slEn.value = btn.dataset.en;
+      slKo.value = btn.dataset.ko;
+      slMargin.value = btn.dataset.margin;
+      slDelta.value = btn.dataset.delta;
+      renderSim();
+    });
+  });
+  renderSim();
+
+  // 3. Benchmark Switcher
+  const bBtns = Array.from(document.querySelectorAll('.bench-btn'));
+  function renderBench(key) {
+    const d = BENCH[key] || BENCH.q8;
+    bBtns.forEach((b) => b.setAttribute('aria-pressed', b.dataset.srv === key ? 'true' : 'false'));
+    document.getElementById('b-title').textContent = d.title;
+    document.getElementById('b-gratio').textContent = d.gRatio;
+    document.getElementById('b-sratio').textContent = d.sRatio;
+    document.getElementById('b-goff-v').textContent = d.gOff.toFixed(2) + ' tok/s';
+    document.getElementById('b-gauto-v').textContent = d.gAuto.toFixed(2) + ' tok/s';
+    document.getElementById('b-soff-v').textContent = d.sOff.toFixed(2) + ' tok/s';
+    document.getElementById('b-sauto-v').textContent = d.sAuto.toFixed(2) + ' tok/s';
+    const scale = key === 'q8' ? 205 : 100;
+    document.getElementById('b-goff').style.width = (d.gOff / scale * 100).toFixed(1) + '%';
+    document.getElementById('b-gauto').style.width = (d.gAuto / scale * 100).toFixed(1) + '%';
+    document.getElementById('b-soff').style.width = (d.sOff / scale * 100).toFixed(1) + '%';
+    document.getElementById('b-sauto').style.width = (d.sAuto / scale * 100).toFixed(1) + '%';
+    document.getElementById('b-note').textContent = d.note;
+  }
+  bBtns.forEach((b) => b.addEventListener('click', () => renderBench(b.dataset.srv)));
+  renderBench('q8');
+
+  // 4. Command Generator
+  let curTab = 'prepare';
+  const inputs = ['in-strata', 'in-pack', 'in-runtime', 'in-port', 'in-arch', 'in-profiles'].map((id) => document.getElementById(id));
+  const tabBtns = Array.from(document.querySelectorAll('.tab-btn'));
+  const cmdOut = document.getElementById('cmd-out');
+  const copyStatus = document.getElementById('copy-status');
+
+  function q(s) { return "'" + String(s).replace(/'/g, "'\"'\"'") + "'"; }
+  function renderCmd() {
+    const strata = document.getElementById('in-strata').value.trim() || '/path/to/Strata';
+    const pack = document.getElementById('in-pack').value.trim() || '/path/to/qwen4-pack';
+    const rt = document.getElementById('in-runtime').value.trim() || '$HOME/.local/share/qwen4-35B-lang-output/v0.2.0';
+    const port = (document.getElementById('in-port').value.trim() || '18086').replace(/[^0-9]/g, '') || '18086';
+    const arch = (document.getElementById('in-arch').value.trim() || '86').replace(/[^0-9a-zA-Z_-]/g, '') || '86';
+    const profs = (document.getElementById('in-profiles').value.trim() || 'ko,en,ru,ja,zh-Hans,zh-Hant').replace(/[^0-9a-zA-Z,_-]/g, '');
+
+    let txt = '';
+    if (curTab === 'prepare') {
+      txt = `STRATA=${q(strata)}\nPACK=${q(pack)}\nRUNTIME=${q(rt)}\n\npython3 release.py prepare \\\n  --strata "$STRATA" \\\n  --pack "$PACK" \\\n  --runtime "$RUNTIME" \\\n  --profiles ${q(profs)}`;
+    } else if (curTab === 'build') {
+      txt = `RUNTIME=${q(rt)}\n\nCUDA_VISIBLE_DEVICES="" cmake -S "$RUNTIME/source/engine" -B "$RUNTIME/build-q4_lite" \\\n  -DCMAKE_BUILD_TYPE=Release -DSTRATA_GEOMETRY=q4_lite \\\n  -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF \\\n  -DCMAKE_CUDA_ARCHITECTURES=${arch} -DCMAKE_BUILD_RPATH='$ORIGIN'\n\nCUDA_VISIBLE_DEVICES="" cmake --build "$RUNTIME/build-q4_lite" --target strata -j "$(nproc)"\n\nexport STRATA_LANG_POLICY_STATE="$RUNTIME/policy-state"\nexport STRATA_Q4LP_DIR="$RUNTIME/tables"\nexport STRATA_Q4LP_MTHR=2.0\nexport STRATA_Q4LP_MARGIN=0.5`;
+    } else if (curTab === 'verify') {
+      txt = `RUNTIME=${q(rt)}\nPORT=${port}\n\n# 1. Verify OFF baseline\nSTRATA_API_KEY="$STRATA_API_KEY" python3 smoke.py --port "$PORT" --disabled\n\n# 2. Enable without restart & verify\npython3 release.py enable --runtime "$RUNTIME"\nSTRATA_API_KEY="$STRATA_API_KEY" python3 smoke.py --port "$PORT"\n\n# 3. Full 15-case adversarial + A/B audit\npython3 benchmarks/live_audit.py --host 127.0.0.1 --port "$PORT" \\\n  --model qwen4-35b-a3b-ud-q8_k_xl --state-file "$RUNTIME/policy-state"`;
+    } else {
+      txt = `RUNTIME=${q(rt)}\nPORT=${port}\n\n# Instant zero-restart kill-switch (applies to next request)\npython3 release.py disable --runtime "$RUNTIME"\nSTRATA_API_KEY="$STRATA_API_KEY" python3 smoke.py --port "$PORT" --disabled\n\n# Or restore original strata binary & server.py from backup-pre-q4lp/`;
+    }
+    cmdOut.textContent = txt;
+    copyStatus.textContent = '';
+  }
+  tabBtns.forEach((b) => b.addEventListener('click', () => {
+    curTab = b.dataset.tab;
+    tabBtns.forEach((x) => x.setAttribute('aria-selected', x === b ? 'true' : 'false'));
+    renderCmd();
+  }));
+  inputs.forEach((el) => el.addEventListener('input', renderCmd));
+  document.getElementById('copy-cmd').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(cmdOut.textContent);
+      copyStatus.textContent = T_COPIED;
+    } catch (e) {
+      copyStatus.textContent = 'Select & copy manually.';
+    }
+  });
+  renderCmd();
+})();
+</script>
+</body>
+</html>

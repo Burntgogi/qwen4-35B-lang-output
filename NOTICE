@@ -1,0 +1,18 @@
+qwen4-35B-lang-output (Multilingual Output Policy for Qwen4 on Strata)
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This project includes source patch anchors derived from Niko1221/Strata.
+Copyright (c) 2026 Niko1221 and the Strata contributors.
+Strata-derived fragments are included under the MIT License in licenses/Strata-MIT.txt.
+Upstream source: https://github.com/Niko1221/Strata
+
+Unicode Character Database (UCD 17.0.0) data files under assets/ucd17/ are
+distributed under the Unicode License v3 (https://www.unicode.org/license.txt).
+Source: https://www.unicode.org/Public/17.0.0/ucd/
+
+Architectural predecessor (Qwen 3.8 Flash Next Korean output policy):
+https://github.com/Burntgogi/qwen38-fn-ko-output
+
+Target model and evaluation quantizations referenced in tests and benchmarks:
+- https://huggingface.co/Qwen/Qwen4-35B-A3B
+- https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF
