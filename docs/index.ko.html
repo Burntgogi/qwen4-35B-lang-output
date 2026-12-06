@@ -295,7 +295,7 @@ footer .frame { display: flex; justify-content: space-between; gap: 12px; flex-w
           {
             btn: ["1. 요청 라우팅", "lang_allow 동적 생성"],
             title: "Service.prepare() · 언어 판별 & 제어 토큰/인용 리터럴 허용",
-            body: "요청의 language_policy, 지시문, 원문 언어를 판별합니다. tools가 있으면 <tool_call>/<\/tool_call>, thinking이면 <think>/<\/think> 토큰 ID를 토크나이저에서 동적 조회해 lang_allow에 넣습니다. 인용 요청('累计', '事项')의 유효 UTF-8 토큰만 예외 허용하고, 나머지 25,000+ 한자·키릴 문자는 계속 차단합니다.",
+            body: "요청의 language_policy, 지시문, 원문 언어를 판별합니다. tools가 있으면 <tool_call>/<\/tool_call>, thinking이면 <think>/<\/think> 토큰 ID를 토크나이저에서 동적 조회해 lang_allow에 넣습니다. 인용 보존 요청(preserve_literals)의 유효 UTF-8 토큰만 예외 허용하고, 나머지 25,000+ 한자·키릴 문자는 계속 차단합니다.",
             code: "X-Strata-Lang-Policy: strict;profile=ko\nlang_profile=ko lang_mthr=2.00 lang_margin=0.50\nlang_allow=248058,248059,248068,248069"
           },
           {

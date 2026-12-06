@@ -54,7 +54,7 @@ flowchart LR
     H --> I["VisibleStreamGuard<br/>+ X-Strata-Lang-Policy 헤더"]
 ```
 
-1. **요청 분류 및 동적 `lang_allow`** ([serving.py](qwen4_lang_policy/serving.py), [registry.py](qwen4_lang_policy/registry.py)): 명시적 `language_policy`, 언어 지시문, 원문 언어를 판별합니다. 요청에 `tools`나 `thinking`이 있으면 `<tool_call>`/`</tool_call>`, `<think>`/`</think>` 토큰 ID를 토크나이저에서 동적 조회해 허용하고, 인용 보존 요청(`'累计'`, `'事项'`)의 유효 UTF-8 토큰만 예외 허용합니다.
+1. **요청 분류 및 동적 `lang_allow`** ([serving.py](qwen4_lang_policy/serving.py), [registry.py](qwen4_lang_policy/registry.py)): 명시적 `language_policy`, 언어 지시문, 원문 언어를 판별합니다. 요청에 `tools`나 `thinking`이 있으면 `<tool_call>`/`</tool_call>`, `<think>`/`</think>` 토큰 ID를 토크나이저에서 동적 조회해 허용하고, 인용 보존 요청(`preserve_literals`)의 유효 UTF-8 토큰만 예외 허용합니다.
 2. **UTF-8 바이트 DFA + 인수분해 비트셋** ([ucd.py](qwen4_lang_policy/ucd.py), [qwen4_policy.hpp](native/qwen4_policy.hpp)): 고정된 Unicode 17.0.0(`UCD-17.0.0`) 기준으로 `< 124 KiB` `.q4lp` 테이블을 컴파일합니다. 토크나이저가 같으면 `UD-Q8_K_XL`, `UD-Q6_K_XL` 등 어떤 양자화에서도 재컴파일 없이 재사용됩니다.
 3. **Theorem 4 Greedy Optimistic Fast-Path** ([qwen4_strata_bridge.hpp](native/qwen4_strata_bridge.hpp)): 페널티 없는 Greedy 디코딩에서 Strata의 unmasked argmax(`h_out[0..T-1]`)가 전 행 유효하면 248,320 FP32 로짓 전개와 GPU 커널 3개를 수학적 무손실로 전부 생략합니다.
 4. **GPU L2 상주 마스킹 + Margin-Aware MTHR** ([qwen4_gpu_mask.cuh](native/qwen4_gpu_mask.cuh)): 마스킹이 필요한 스텝에서는 GPU L2에 상주한 루트 비트셋을 PCIe 전송 0바이트로 적용합니다. 금지 토큰이 유효 1순위를 `margin(0.5)` 이상 앞설 때만 대상 언어 토큰에 `+2.0` 부스트를 걸어 어색한 영어 대체 대신 자연스러운 한국어를 살리고, 정상 영어 기술어(`HTTP`, `Python`, `API`)는 100% 그대로 둡니다.
