@@ -1,14 +1,18 @@
-"""Request intent router, calibrated language-drift detector, and hardened sealed single-retry verifier."""
+"""Request intent router (v0.2.1 Script Lattice / Invariant U), calibrated language-drift detector, and sealed verifier."""
 from __future__ import annotations
 from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
 import re
+import time
 from typing import Callable
 from .engine import VisibleStreamGuard, VisibleStreamViolation
 from .ucd import DEFAULT_UCD_DIR, LANG_TO_PROFILE, PROFILES
 
 VALID_MODES = frozenset(("auto", "strict", "sealed", "off"))
 _EXCLUDED_RE = re.compile(r"```.*?```|`[^`\n]+`|https?://\S+|www\.\S+|(?:[A-Za-z]:\\|/(?:home|usr|var|etc|tmp|opt)/)[^\s\"'<>]+", re.S | re.I)
-# Agent/harness XML boilerplate tags that often wrap short non-English user prompts in English scaffolding
+# Known agent/harness XML boilerplate tags (single-line or multi-line)
 _HARNESS_TAG_NAMES = (
     "system-reminder", "t3_code_instructions", "environment_context", "tool_result", "tool_response",
     "available_skills", "user_rules", "ADDITIONAL_METADATA", "SYSTEM_MESSAGE", "runtime_info",
@@ -18,6 +22,8 @@ _HARNESS_BLOCK_RE = re.compile(
     r"<(?P<tag>" + "|".join(_HARNESS_TAG_NAMES) + r")\b[^>]*>.*?</(?P=tag)>",
     re.S | re.I,
 )
+# Structural linear-time matcher for arbitrary unknown multi-line wrapper tags (e.g. <ide_selection>\n...\n</ide_selection>)
+_OPEN_TAG_RE = re.compile(r"<([A-Za-z][A-Za-z0-9_:-]{1,40})(?:\s[^>\n]{0,200})?>")
 _USER_REQ_INNER_RE = re.compile(r"<user_request\b[^>]*>(.*?)</user_request>", re.S | re.I)
 # Matched quote pairs only (prevents mismatched delimiter over-capture!)
 _QUOTED_RE = re.compile(r'"([^"\n]{1,64})"|\'([^\'\n]{1,64})\'|‘([^’\n]{1,64})’|“([^”\n]{1,64})”|「([^」\n]{1,64})」|『([^』\n]{1,64})』')
@@ -29,21 +35,27 @@ _SCRIPTS = {k: re.compile(p) for k, p in (
 )}
 
 _DIRECTIVES: tuple[tuple[str, re.Pattern[str]], ...] = tuple((k, re.compile(p, re.I)) for k, p in (
-    ("ko", r"(?:한국어|우리말|한글)(?:로만|만으로|으로만|로|만|으로)\s*(?:답|대답|써|쓰|작성|번역|설명|요약|출력|말해|정리|응답|표시)|\b(?:answer|respond|reply|write|explain|summarize|output|speak|translate(?:\s+\w+){0,3})\s+(?:only\s+)?(?:in|into)\s+Korean\b|\buse\s+Korean\b|\bKorean\s+only\b"),
-    ("en", r"(?:영어|영문)(?:로|만으로)\s*(?:답|써|쓰|작성|번역|설명|요약|출력)|\b(?:answer|respond|reply|write|explain|summarize|translate(?:\s+\w+){0,3})\s+(?:in|into)\s+English\b"),
-    ("de", r"독일어(?:로|만으로)\s*(?:답|써|쓰|작성|번역|설명|요약|출력)|\b(?:answer|respond|reply|write|explain|translate(?:\s+\w+){0,3})\s+(?:in|into)\s+German\b|\bauf\s+Deutsch\b"),
-    ("fr", r"프랑스어(?:로|만으로)\s*(?:답|써|쓰|작성|번역|설명|요약|출력)|\b(?:answer|respond|reply|write|explain|translate(?:\s+\w+){0,3})\s+(?:in|into)\s+French\b|\ben\s+fran[cç]ais\b"),
-    ("es", r"스페인어(?:로|만으로)\s*(?:답|써|쓰|작성|번역|설명|요약|출력)|\b(?:answer|respond|reply|write|explain|translate(?:\s+\w+){0,3})\s+(?:in|into)\s+Spanish\b|\ben\s+espa[nñ]ol\b"),
-    ("vi", r"베트남어(?:로|만으로)\s*(?:답|써|쓰|작성|번역|설명|요약|출력)|\b(?:answer|respond|reply|write|explain|translate(?:\s+\w+){0,3})\s+(?:in|into)\s+Vietnamese\b|bằng\s+tiếng\s+Việt"),
-    ("ru", r"러시아어(?:로|만으로)\s*(?:답|써|쓰|작성|번역|설명|요약|출력|번역해)|\b(?:answer|respond|reply|write|explain|translate(?:\s+\w+){0,3})\s+(?:in|into)\s+Russian\b|на\s+русском"),
-    ("uk", r"우크라이나어(?:로|만으로)\s*(?:답|써|쓰|작성|번역|설명)|\b(?:answer|respond|reply|write|explain|translate(?:\s+\w+){0,3})\s+(?:in|into)\s+Ukrainian\b|українською"),
-    ("pl", r"폴란드어(?:로|만으로)\s*(?:답|써|쓰|작성|번역|설명|요약|출력)|\b(?:answer|respond|reply|write|explain|summarize|translate(?:\s+\w+){0,3})\s+(?:in|into)\s+Polish\b|\bpo\s+polsku\b"),
+    ("ko", r"(?:한국어|우리말|한글)(?:로만|만으로|으로만|로|만|으로)\s*(?:답|대답|써|쓰|작성|번역|설명|요약|출력|말해|정리|응답|표시|사용(?:해|하|하세|하라))|\b(?:answer|respond|reply|write|explain|summarize|output|speak|translate(?:\s+\w+){0,3})\s+(?:only\s+)?(?:in|into)\s+Korean\b|\buse\s+Korean\b|\bKorean\s+only\b"),
+    ("en", r"(?:영어|영문)(?:로만|만으로|로|만)\s*(?:답|대답|써|쓰|작성|번역|설명|요약|출력|말해|정리)|\b(?:answer|respond|reply|write|explain|summarize|translate(?:\s+\w+){0,3})\s+(?:only\s+)?(?:in|into)\s+English\b"),
+    ("de", r"독일어(?:로만|만으로|로|만)\s*(?:답|대답|써|쓰|작성|번역|설명|요약|출력)|\b(?:answer|respond|reply|write|explain|translate(?:\s+\w+){0,3})\s+(?:only\s+)?(?:in|into)\s+German\b|\bauf\s+Deutsch\b"),
+    ("fr", r"프랑스어(?:로만|만으로|로|만)\s*(?:답|대답|써|쓰|작성|번역|설명|요약|출력)|\b(?:answer|respond|reply|write|explain|translate(?:\s+\w+){0,3})\s+(?:only\s+)?(?:in|into)\s+French\b|\ben\s+fran[cç]ais\b"),
+    ("es", r"스페인어(?:로만|만으로|로|만)\s*(?:답|대답|써|쓰|작성|번역|설명|요약|출력)|\b(?:answer|respond|reply|write|explain|translate(?:\s+\w+){0,3})\s+(?:only\s+)?(?:in|into)\s+Spanish\b|\ben\s+espa[nñ]ol\b"),
+    ("vi", r"베트남어(?:로만|만으로|로|만)\s*(?:답|대답|써|쓰|작성|번역|설명|요약|출력)|\b(?:answer|respond|reply|write|explain|translate(?:\s+\w+){0,3})\s+(?:only\s+)?(?:in|into)\s+Vietnamese\b|bằng\s+tiếng\s+Việt"),
+    ("ru", r"러시아어(?:로만|만으로|로|만)\s*(?:답|대답|써|쓰|작성|번역|설명|요약|출력|번역해)|\b(?:answer|respond|reply|write|explain|translate(?:\s+\w+){0,3})\s+(?:only\s+)?(?:in|into)\s+Russian\b|на\s+русском"),
+    ("uk", r"우크라이나어(?:로만|만으로|로|만)\s*(?:답|대답|써|쓰|작성|번역|설명)|\b(?:answer|respond|reply|write|explain|translate(?:\s+\w+){0,3})\s+(?:only\s+)?(?:in|into)\s+Ukrainian\b|українською"),
+    ("pl", r"폴란드어(?:로만|만으로|로|만)\s*(?:답|대답|써|쓰|작성|번역|설명|요약|출력)|\b(?:answer|respond|reply|write|explain|summarize|translate(?:\s+\w+){0,3})\s+(?:only\s+)?(?:in|into)\s+Polish\b|\bpo\s+polsku\b"),
     ("sr-Cyrl", r"\b(?:sr-Cyrl|Serbian\s+Cyrillic)\b|세르비아어\s*키릴"),
     ("sr-Latn", r"\b(?:sr-Latn|Serbian\s+Latin)\b|세르비아어\s*라틴"),
-    ("ja", r"일본어(?:로|만으로)\s*(?:답|써|쓰|작성|번역|설명|요약|출력)|\b(?:answer|respond|reply|write|explain|translate(?:\s+\w+){0,3})\s+(?:in|into)\s+Japanese\b|日本語で"),
-    ("zh-Hans", r"(?:중국어|간체자|간체)(?:로|만으로)\s*(?:답|써|쓰|작성|번역|설명|요약|출력)|\b(?:answer|respond|reply|write|explain|translate(?:\s+\w+){0,3})\s+(?:in|into)\s+(?:Simplified\s+)?Chinese\b|用(?:简体)?中文"),
-    ("zh-Hant", r"(?:번체자|번체|대만어)(?:로|만으로)\s*(?:답|써|쓰|작성|번역|설명|요약|출력)|\b(?:in|into)\s+Traditional\s+Chinese\b|用繁體中文"),
+    ("ja", r"일본어(?:로만|만으로|로|만)\s*(?:답|대답|써|쓰|작성|번역|설명|요약|출력)|\b(?:answer|respond|reply|write|explain|translate(?:\s+\w+){0,3})\s+(?:only\s+)?(?:in|into)\s+Japanese\b|日本語で"),
+    ("zh-Hans", r"(?:중국어|간체자|간체)(?:로만|만으로|로|만)\s*(?:답|대답|써|쓰|작성|번역|설명|요약|출력)|\b(?:answer|respond|reply|write|explain|translate(?:\s+\w+){0,3})\s+(?:only\s+)?(?:in|into)\s+(?:Simplified\s+)?Chinese\b|用(?:简体)?中文"),
+    ("zh-Hant", r"(?:번체자|번체|대만어)(?:로만|만으로|로|만)\s*(?:답|대답|써|쓰|작성|번역|설명|요약|출력)|\b(?:in|into)\s+Traditional\s+Chinese\b|用繁體中文"),
 ))
+
+_NEG_BEFORE_RE = re.compile(r"(?:\b(?:don'?t|do\s+not|never|not|avoid|stop)\s*)$", re.I)
+_NEG_AFTER_RE = re.compile(r"^(?:\w{0,4}(?:하지\s*말|하지\s*마|말고|말아|금지|안\s*돼|않))", re.I)
+# Korean attributive/descriptive endings that indicate a MENTION rather than an imperative output directive
+# e.g., "일본어로 작성된 이유", "중국어로 출력되는 버그", "영어로 쓰인 로그"
+_ATTR_AFTER_RE = re.compile(r"^(?:된|되는|되어|되서|돼|됐|쓰인|인|적힌|나온|나오는|였던|이었|였|했던|하는\s*(?:버그|이유|문제|현상|오류|증상|로그|문서))")
 
 # Simplified-only vs Traditional-only high-frequency discriminators
 _ZH_SIMP_CHARS = set("简体验语言书写测试为这国学发时实对会来与从进动经关电现机业点问说长开产高关种给义认")
@@ -80,8 +92,12 @@ _PROMPTS = {
     "sr-Latn": "Napiši ceo vidljivi odgovor na srpskom jeziku latinicom.",
     "ja": "最終的な可視回答はすべて自然な日本語で記述してください。",
     "zh-Hans": "请全程使用简体中文撰写最终可见回答。",
-    "zh-Hant": "請全程使用繁體中文撰寫最終可見回答。",
+    "zh-Hant": "請全程使用繁體中文撰寫最終可见回答。",
 }
+
+_MEDIA_PART_TYPES = frozenset(("image", "image_url", "input_image", "audio", "input_audio", "video", "file"))
+_SKIP_PART_TYPES = frozenset(("tool_result", "tool_use", "function_call", "function_call_output"))
+_TEXT_PART_TYPES = frozenset(("text", "input_text", "output_text"))
 
 
 def _extract_quoted_literals(text: str) -> list[str]:
@@ -93,14 +109,54 @@ def _extract_quoted_literals(text: str) -> list[str]:
     return out
 
 
-def _strip_harness_wrappers(text: str) -> str:
+def _strip_multiline_xml_tags(s: str) -> tuple[str, bool]:
+    """Linear-time stripping of balanced multi-line wrapper tags; preserves full text if root tag wraps everything."""
+    if "</" not in s:
+        return s, False
+    out: list[str] = []
+    pos = 0
+    stripped = False
+    n = len(s)
+    while pos < n:
+        m = _OPEN_TAG_RE.search(s, pos)
+        if not m:
+            out.append(s[pos:])
+            break
+        tag = m.group(1)
+        close_tok = f"</{tag}>"
+        end_idx = s.find(close_tok, m.end())
+        if end_idx != -1 and "\n" in s[m.end() : end_idx]:
+            out.append(s[pos : m.start()])
+            out.append(" ")
+            pos = end_idx + len(close_tok)
+            stripped = True
+        else:
+            out.append(s[pos : m.end()])
+            pos = m.end()
+    if not stripped:
+        return s, False
+    joined = "".join(out)
+    if s.strip() and not joined.strip():
+        return s, True
+    return joined, True
+
+
+def _strip_harness_wrappers(text: str) -> tuple[str, bool]:
+    """Strip known harness XML blocks and balanced multi-line wrapper tags; return (cleaned, stripped_any)."""
+    stripped = False
     m_inner = _USER_REQ_INNER_RE.findall(text)
-    s = "\n".join(m_inner) if m_inner else text
-    return _HARNESS_BLOCK_RE.sub(" ", s)
-
-
-_NEG_BEFORE_RE = re.compile(r"(?:\b(?:don'?t|do\s+not|never|not|avoid|stop)\s*)$", re.I)
-_NEG_AFTER_RE = re.compile(r"^(?:\w{0,4}(?:하지\s*말|하지\s*마|말고|말아|금지|안\s*돼|않))", re.I)
+    if m_inner:
+        s = "\n".join(m_inner)
+        stripped = True
+    else:
+        s = text
+    s2 = _HARNESS_BLOCK_RE.sub(" ", s)
+    if s2 != s:
+        stripped = True
+    s3, gen_stripped = _strip_multiline_xml_tags(s2)
+    if gen_stripped:
+        stripped = True
+    return s3, stripped
 
 
 def _match_directive(text: str) -> str | None:
@@ -109,7 +165,7 @@ def _match_directive(text: str) -> str | None:
         for m in pat.finditer(text):
             before = text[max(0, m.start() - 20) : m.start()]
             after = text[m.end() : m.end() + 20]
-            if _NEG_BEFORE_RE.search(before) or _NEG_AFTER_RE.search(after):
+            if _NEG_BEFORE_RE.search(before) or _NEG_AFTER_RE.search(after) or _ATTR_AFTER_RE.search(after):
                 continue
             hits.append((m.start(), lg))
     if not hits:
@@ -118,8 +174,8 @@ def _match_directive(text: str) -> str | None:
     return hits[-1][1]
 
 
-def _has_korean_prose(text: str) -> bool:
-    return len(_SCRIPTS["hang"].findall(text)) >= 3 and len(_SCRIPTS["kana"].findall(text)) == 0
+def _script_counts(text: str) -> dict[str, int]:
+    return {k: len(rx.findall(text)) for k, rx in _SCRIPTS.items()}
 
 
 def strip_excluded_spans(text: str, protected_literals: tuple[str, ...] = ()) -> str:
@@ -130,18 +186,36 @@ def strip_excluded_spans(text: str, protected_literals: tuple[str, ...] = ()) ->
 
 
 def _content_text(v: object) -> str | None:
-    if isinstance(v, str): return v
-    if v is None: return ""
-    if isinstance(v, list) and all(isinstance(p, dict) and p.get("type") in ("text", "input_text", "output_text") and isinstance(p.get("text"), str) for p in v):
-        return "\n".join(p["text"] for p in v)
+    """Extract human text from OpenAI/Responses/Anthropic content.
+    Skips tool_result/function_call_output parts instead of rejecting them as non-text.
+    Returns None ONLY when true non-text media (images/audio/video) or unknown non-text payloads appear."""
+    if isinstance(v, str):
+        return v
+    if v is None:
+        return ""
+    if isinstance(v, list):
+        parts: list[str] = []
+        for p in v:
+            if not isinstance(p, dict):
+                return None
+            ptype = p.get("type")
+            if ptype in _TEXT_PART_TYPES and isinstance(p.get("text"), str):
+                parts.append(p["text"])
+            elif ptype in _SKIP_PART_TYPES:
+                continue
+            elif ptype in _MEDIA_PART_TYPES:
+                return None
+            else:
+                return None
+        return "\n".join(parts)
     return None
 
 
 def detect_prose_language(text: str, protected_literals: tuple[str, ...] = (), *, min_alpha: int = 12) -> tuple[str | None, float]:
     c = strip_excluded_spans(text, protected_literals)
-    cnt = {k: len(rx.findall(c)) for k, rx in _SCRIPTS.items()}
+    cnt = _script_counts(c)
     tot = sum(cnt.values())
-    # Hangul is uniquely Korean: even short Korean prompts (e.g. "요약해줘", "누적 설명") unambiguously select ko.
+    # Hangul is uniquely Korean: even short Korean prompts (e.g. "요약해줘", "고쳐") unambiguously select ko.
     if cnt["hang"] >= 2 and tot > 0 and cnt["hang"] / tot >= 0.40 and cnt["kana"] == 0 and cnt["han"] == 0:
         return "ko", min(1.0, 0.70 + 0.30 * cnt["hang"] / tot)
     if tot < min_alpha: return None, 0.0
@@ -174,11 +248,63 @@ def detect_prose_language(text: str, protected_literals: tuple[str, ...] = (), *
 class RequestPolicyPlan:
     mode: str; profile: str | None; target_language: str | None; preserve_literals: tuple[str, ...]
     directive: str | None; allow_thinking: bool; reason: str; header_value: str
+    use_mthr: bool = True
+    scripts_seen: tuple[str, ...] = ()
+    wrapper_stripped: bool = False
+
+
+def append_routing_telemetry(
+    plan: RequestPolicyPlan,
+    *,
+    tools_present: bool,
+    n_tools: int,
+    n_messages: int,
+    log_path: str | None = None,
+) -> None:
+    """Append a privacy-safe JSONL metadata record (ZERO prompt text, ZERO secrets) for empirical routing audits."""
+    path_str = log_path if log_path is not None else os.environ.get("STRATA_LANG_TELEMETRY_LOG")
+    if not path_str:
+        return
+    try:
+        p = Path(path_str)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        rec = {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "mode": plan.mode,
+            "profile": plan.profile,
+            "reason": plan.reason,
+            "header": plan.header_value,
+            "use_mthr": plan.use_mthr,
+            "tools": tools_present,
+            "n_tools": n_tools,
+            "n_msgs": n_messages,
+            "scripts_seen": list(plan.scripts_seen),
+            "wrapper_stripped": plan.wrapper_stripped,
+        }
+        with p.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, separators=(",", ":")) + "\n")
+    except OSError:
+        pass
+
+
+def _resolve_han_only(text: str) -> tuple[str, str]:
+    """Invariant U for Han-only input: require >= 16 Han chars with clear simp/trad signal for zh-*,
+    otherwise choose superset `ja` (Hani+Hira+Kana+Latn) so short Japanese queries never ban Kana."""
+    cnt = _script_counts(text)
+    if cnt["han"] >= 16:
+        simp = sum(ch in _ZH_SIMP_CHARS for ch in text)
+        trad = sum(ch in _ZH_TRAD_CHARS for ch in text)
+        if trad - simp >= 2:
+            return "zh-Hant", "inferred-user-han-trad"
+        if simp - trad >= 2:
+            return "zh-Hans", "inferred-user-han-simp"
+    return "ja", "inferred-user-han-superset"
 
 
 def resolve_language_plan(req: dict, messages: list[dict], *, operator_enabled: bool, engine_certified: bool,
                           header_target: str | None = None, alias_target: str | None = None,
-                          user_preferred_lang: str | None = None, require_protected: bool = False) -> RequestPolicyPlan:
+                          user_preferred_lang: str | None = None, require_protected: bool = False,
+                          tools_present: bool = False, default_profile: str | None = None) -> RequestPolicyPlan:
     for k in [k for k in req if isinstance(k, str) and k.startswith("_strata_lang_")]: req.pop(k, None)
     for bad in ("adapter_path", "lora_path", "head_mask_path", "utf8_table_path"):
         if bad in req: raise ValueError(f"language_policy: client may not specify {bad}")
@@ -208,7 +334,7 @@ def resolve_language_plan(req: dict, messages: list[dict], *, operator_enabled: 
         return RequestPolicyPlan("off", None, None, (), None, True, "operator-off", "off")
     if not engine_certified: raise ValueError("certified protection path unavailable")
 
-    # Reject unsupported structured-output / logprobs / unregistered-tool combinations in strict/sealed BEFORE body emission!
+    # Reject unsupported structured-output / logprobs / non-text media BEFORE body emission
     fmt = req.get("response_format")
     if isinstance(req.get("text"), dict) and req["text"].get("format") is not None: fmt = req["text"]["format"]
     if fmt and (not isinstance(fmt, dict) or fmt.get("type") != "text"):
@@ -218,89 +344,139 @@ def resolve_language_plan(req: dict, messages: list[dict], *, operator_enabled: 
         if mode in ("strict", "sealed") or require_protected: raise ValueError("logprobs unsupported on protected path")
         return RequestPolicyPlan("off", None, None, (), None, True, "logprobs", "off/logprobs")
 
-    # Check ONLY the current user turn for non-text input (do not let old history break plain-text turns)
+    # Check current user turn for true non-text media (skip tool_result parts!)
     user_msgs = [m for m in messages if m.get("role") == "user"]
     cur_text = _content_text(user_msgs[-1].get("content")) if user_msgs else ""
     if cur_text is None:
         if mode in ("strict", "sealed") or require_protected: raise ValueError("non-text input unsupported on protected path")
         return RequestPolicyPlan("off", None, None, (), None, True, "non-text-input", "off/non-text")
 
-    if _MULTI_RE.search(cur_text) and auth is None:
+    cur_unwrapped, cur_wrapped = _strip_harness_wrappers(cur_text)
+    if _MULTI_RE.search(cur_unwrapped) and auth is None:
         if mode in ("strict", "sealed") or require_protected:
             raise ValueError("multilingual request requires registered profile")
-        return RequestPolicyPlan("off", None, None, (), None, True, "multilingual-request", "off/multilingual")
+        return RequestPolicyPlan("off", None, None, (), None, True, "multilingual-request", "off/multilingual", wrapper_stripped=cur_wrapped)
 
-    cur_unwrapped = _strip_harness_wrappers(cur_text)
     if _PRESERVE_RE.search(cur_unwrapped):
         for lit in _extract_quoted_literals(cur_unwrapped):
             if lit not in pres and len(pres) < 32: pres.append(lit)
     pres_t = tuple(pres)
 
+    # Pure-function scan over ALL human turns (skipping empty / tool_result-only turns)
+    human_turns: list[tuple[str, bool]] = []
+    any_wrapped = cur_wrapped
+    for um in user_msgs:
+        raw_t = _content_text(um.get("content"))
+        if not raw_t:
+            continue
+        unw, was_w = _strip_harness_wrappers(raw_t)
+        any_wrapped = any_wrapped or was_w
+        cleaned = _QUOTED_RE.sub(" ", strip_excluded_spans(unw, pres_t))
+        if cleaned.strip():
+            human_turns.append((cleaned, was_w))
+
+    cur_cleaned = _QUOTED_RE.sub(" ", strip_excluded_spans(cur_unwrapped, pres_t))
+    cur_cnt = _script_counts(cur_cleaned)
+    cur_has_non_latn = (
+        cur_cnt["hang"] >= 2 or cur_cnt["kana"] >= 2 or cur_cnt["cyrl"] >= 2
+        or (cur_cnt["han"] >= 2 and cur_cnt["hang"] == 0 and cur_cnt["kana"] == 0)
+    )
+
+    # Track non-Latin scripts seen across human turns (Invariant U)
+    seen_non_latn: set[str] = set()
+    governing_script: str | None = None
+    governing_text: str = ""
+    prior_directive: str | None = None
+    for idx, (turn_text, _) in enumerate(human_turns):
+        cnt = _script_counts(turn_text)
+        turn_scripts: list[str] = []
+        if cnt["hang"] >= 2: turn_scripts.append("hang")
+        if cnt["kana"] >= 2: turn_scripts.append("kana")
+        if cnt["cyrl"] >= 2: turn_scripts.append("cyrl")
+        if cnt["han"] >= 2 and cnt["hang"] == 0 and cnt["kana"] == 0: turn_scripts.append("han")
+        for sc in turn_scripts:
+            seen_non_latn.add(sc)
+        if turn_scripts:
+            governing_script = turn_scripts[0] if len(turn_scripts) == 1 else "multi"
+            governing_text = turn_text
+            # Newer human turn with non-Latin script clears any older explicit directive unless this turn also gives one
+            prior_directive = None
+        if idx < len(human_turns) - 1 or not cur_cleaned.strip():
+            d_turn = _match_directive(turn_text)
+            if d_turn is not None:
+                prior_directive = d_turn
+
+    scripts_seen_t = tuple(sorted(seen_non_latn))
+
     target, reason = auth, ("authoritative" if auth else "")
-    # Strip harness wrappers & quoted text BEFORE matching directives so English scaffolding or quoted instructions never hijack routing!
-    unquoted = _QUOTED_RE.sub(" ", strip_excluded_spans(cur_unwrapped))
-    if target is None:
-        if (d_hit := _match_directive(unquoted)) is not None:
+    use_mthr = True
+    tier_suffix = ""
+
+    # 1. Explicit imperative directive on current human turn (mentions & negations excluded)
+    if target is None and cur_cleaned.strip():
+        if (d_hit := _match_directive(cur_cleaned)) is not None:
             target, reason = d_hit, "explicit-directive"
 
-    # Collect recent substantive user turns & system/developer directives for agent/tool-loop continuity
-    recent_user_cleaned: list[str] = []
-    for um in reversed(user_msgs[:-1][-6:]):
-        ut = _content_text(um.get("content"))
-        if ut:
-            uc = _QUOTED_RE.sub(" ", strip_excluded_spans(_strip_harness_wrappers(ut)))
-            if uc.strip():
-                recent_user_cleaned.append(uc)
-
-    sys_directive: str | None = None
-    for sm in messages:
-        if sm.get("role") in ("system", "developer"):
-            st = _content_text(sm.get("content"))
-            if st:
-                sd = _match_directive(_QUOTED_RE.sub(" ", strip_excluded_spans(st)))
-                if sd is not None:
-                    sys_directive = sd
-
+    # 2. Pure-function Script Lattice (Invariant U) over human turns when no explicit directive matched
     if target is None:
-        prose_clean = strip_excluded_spans(unquoted, pres_t)
-        # Asymmetric safety: Hangul is uniquely Korean, and `ko` allows Hang+Latn (preserving English code/tools),
-        # whereas `en` hard-blocks 100% of Hangul on GPU. Never let long English harness/code wrappers drown out Hangul!
-        if _has_korean_prose(prose_clean):
-            target, reason = "ko", "inferred-user-hangul"
-        else:
-            det, conf = detect_prose_language(prose_clean, min_alpha=4)
-            if det and conf >= 0.55:
-                target, reason = det, "inferred-user-prose"
-            elif recent_user_cleaned:
-                for prev in recent_user_cleaned:
-                    if (pd := _match_directive(prev)) is not None:
-                        target, reason = pd, "prior-user-directive"
-                        break
-                    if _has_korean_prose(prev):
-                        target, reason = "ko", "prior-user-hangul"
-                        break
-                    pdet, pconf = detect_prose_language(prev, min_alpha=4)
-                    if pdet and pconf >= 0.55:
-                        target, reason = pdet, "prior-user-prose"
-                        break
-            if target is None and sys_directive is not None:
-                target, reason = sys_directive, "system-directive"
-            elif target is None and user_preferred_lang and user_preferred_lang.lower() in LANG_TO_PROFILE:
-                target, reason = LANG_TO_PROFILE[user_preferred_lang.lower()], "user-preference-fallback"
+        # Incompatible non-Latin scripts across human turns (e.g. both Hangul and Kana/Cyrillic): abstain rather than ban human script
+        incompatible = (
+            ("hang" in seen_non_latn and bool(seen_non_latn - {"hang"}))
+            or ("cyrl" in seen_non_latn and bool(seen_non_latn - {"cyrl"}))
+        )
+        if incompatible:
+            if mode in ("strict", "sealed") or require_protected:
+                raise ValueError("multilingual human scripts require explicit profile")
+            return RequestPolicyPlan(
+                "off", None, None, pres_t, None, True, "multilingual-scripts", "off/multilingual",
+                use_mthr=False, scripts_seen=scripts_seen_t, wrapper_stripped=any_wrapped,
+            )
 
-    # Guard against destructive `en` downgrade on multi-turn Korean agent sessions (e.g. English tool-result turn after Korean prompt)
-    if auth is None and target == "en" and reason == "inferred-user-prose":
-        prior_has_ko = any(_match_directive(p) == "ko" or _has_korean_prose(p) for p in recent_user_cleaned[:2])
-        if prior_has_ko or sys_directive == "ko":
-            target, reason = "ko", "ko-over-mixed-en-harness"
+        if not cur_has_non_latn and prior_directive is not None:
+            target, reason = prior_directive, "prior-user-directive"
+        elif governing_script == "hang":
+            target = "ko"
+            reason = "inferred-user-hangul" if cur_cnt["hang"] >= 2 else "prior-user-hangul"
+        elif governing_script == "kana":
+            target = "ja"
+            reason = "inferred-user-kana" if cur_cnt["kana"] >= 2 else "prior-user-kana"
+        elif governing_script == "cyrl":
+            det_c, _ = detect_prose_language(governing_text, min_alpha=4)
+            target = det_c if det_c in ("ru", "uk", "sr-Cyrl") else "ru"
+            reason = "inferred-user-cyrillic" if cur_cnt["cyrl"] >= 2 else "prior-user-cyrillic"
+        elif governing_script == "han":
+            target, reason = _resolve_han_only(governing_text)
+        else:
+            # Pure Latin or empty human evidence: NEVER infer Latin-only `en` when tools or harness wrappers are active!
+            dp = (default_profile or "").strip()
+            if dp.lower() == "ko-open":
+                target, reason, use_mthr, tier_suffix = "ko", "operator-default-ko-open", False, ";tier=open"
+            elif dp and dp.lower() in LANG_TO_PROFILE:
+                target, reason, use_mthr, tier_suffix = LANG_TO_PROFILE[dp.lower()], "operator-default", False, ";tier=open"
+            elif not tools_present and not any_wrapped:
+                # Plain non-tool, non-wrapper Latin chat: preserve community Latin profile routing
+                for turn_text, _ in reversed(human_turns):
+                    det, conf = detect_prose_language(turn_text, min_alpha=12)
+                    if det and conf >= 0.55:
+                        target, reason = det, "inferred-user-prose"
+                        break
+            if target is None and user_preferred_lang and user_preferred_lang.lower() in LANG_TO_PROFILE:
+                target, reason = LANG_TO_PROFILE[user_preferred_lang.lower()], "user-preference-fallback"
 
     if target is None:
         if mode in ("strict", "sealed") or require_protected:
             raise ValueError("unable to determine target language on protected path")
-        return RequestPolicyPlan("off", None, None, pres_t, None, True, "ambiguous-language", "off/abstain")
+        return RequestPolicyPlan(
+            "off", None, None, pres_t, None, True, "ambiguous-language", "off/abstain",
+            use_mthr=False, scripts_seen=scripts_seen_t, wrapper_stripped=any_wrapped,
+        )
 
     eff = "sealed" if mode == "sealed" else "strict"
-    return RequestPolicyPlan(eff, target, target, pres_t, _PROMPTS.get(target), True, reason, f"{eff};profile={target}")
+    directive = _PROMPTS.get(target) if (eff == "sealed" or reason in ("authoritative", "explicit-directive")) else None
+    return RequestPolicyPlan(
+        eff, target, target, pres_t, directive, True, reason, f"{eff};profile={target}{tier_suffix}",
+        use_mthr=use_mthr, scripts_seen=scripts_seen_t, wrapper_stripped=any_wrapped,
+    )
 
 
 @dataclass(frozen=True)
@@ -340,14 +516,12 @@ def evaluate_language_drift(text: str, target_language: str, *, protected_litera
         paras.append((lg, cf, p))
         if lg is None: abstain += an
         elif lg == norm_target: aligned += an
-        # Also detect mid-paragraph sentence/clause switches in long single paragraphs!
         for sent in re.split(r"[.!?。！？]\s+", p):
             slg, scf = detect_prose_language(sent, min_alpha=24)
             if slg and slg != norm_target and scf >= drift_confidence_threshold:
                 clause_drift = True
 
     w_lg, w_cf = detect_prose_language(cleaned, min_alpha=12)
-    # Inspect the ACTUAL final natural-language paragraph (do NOT walk backward past a short foreign conclusion!)
     f_lg, f_cf = (paras[-1][0], paras[-1][1]) if paras else (None, 0.0)
     w_drift = bool(w_lg and w_lg != norm_target and w_cf >= drift_confidence_threshold)
     f_drift = bool(f_lg and f_lg != norm_target and f_cf >= drift_confidence_threshold)
@@ -392,7 +566,6 @@ def run_sealed_verification(plan: RequestPolicyPlan, generate_fn: Callable[[str 
             g.feed(cand); g.finish(); cok = bool(g.emitted_visible.strip())
         except VisibleStreamViolation:
             cok = False
-        # Require independent presence of every registered preservation literal
         rem_vis = g.emitted_visible
         pres_ok = True
         for lit in sorted(plan.preserve_literals, key=len, reverse=True):

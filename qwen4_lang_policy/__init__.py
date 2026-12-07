@@ -10,7 +10,8 @@ from .engine import (
 )
 from .serving import (
     DriftVerdict, RequestPolicyPlan, SealedResult, SealedVerificationError,
-    detect_prose_language, evaluate_language_drift, resolve_language_plan, run_sealed_verification, strip_excluded_spans,
+    append_routing_telemetry, detect_prose_language, evaluate_language_drift,
+    resolve_language_plan, run_sealed_verification, strip_excluded_spans,
 )
 from .registry import (
     RECOVERY_SCHEMA_VERSION, CertifiedRoute, CheckpointIdentity, CheckpointRegistry,
@@ -26,7 +27,7 @@ __all__ = [
     "CheckpointRegistry", "ConversationSnapshot", "DriftVerdict", "ExactSpanOverlay",
     "PathQualificationEvidence", "PolicyEngine", "PolicySession", "ProtectedRouteUnavailableError",
     "RequestPolicyPlan", "SealedResult", "SealedVerificationError", "VisibleStreamGuard",
-    "VisibleStreamViolation", "VocabPack", "build_cp_class_table", "detect_prose_language",
+    "VisibleStreamViolation", "VocabPack", "append_routing_telemetry", "build_cp_class_table", "detect_prose_language",
     "evaluate_language_drift", "load_ucd", "patch_strata_01751", "reference_allowed_bytes",
     "resolve_language_plan", "restore_conversation_state", "run_sealed_verification",
     "step_reference_root", "strip_excluded_spans",
