@@ -8,6 +8,17 @@ from .ucd import DEFAULT_UCD_DIR, LANG_TO_PROFILE, PROFILES
 
 VALID_MODES = frozenset(("auto", "strict", "sealed", "off"))
 _EXCLUDED_RE = re.compile(r"```.*?```|`[^`\n]+`|https?://\S+|www\.\S+|(?:[A-Za-z]:\\|/(?:home|usr|var|etc|tmp|opt)/)[^\s\"'<>]+", re.S | re.I)
+# Agent/harness XML boilerplate tags that often wrap short non-English user prompts in English scaffolding
+_HARNESS_TAG_NAMES = (
+    "system-reminder", "t3_code_instructions", "environment_context", "tool_result", "tool_response",
+    "available_skills", "user_rules", "ADDITIONAL_METADATA", "SYSTEM_MESSAGE", "runtime_info",
+    "pull_request_linking", "artifacts", "messaging", "mcp_servers", "subagents", "skills",
+)
+_HARNESS_BLOCK_RE = re.compile(
+    r"<(?P<tag>" + "|".join(_HARNESS_TAG_NAMES) + r")\b[^>]*>.*?</(?P=tag)>",
+    re.S | re.I,
+)
+_USER_REQ_INNER_RE = re.compile(r"<user_request\b[^>]*>(.*?)</user_request>", re.S | re.I)
 # Matched quote pairs only (prevents mismatched delimiter over-capture!)
 _QUOTED_RE = re.compile(r'"([^"\n]{1,64})"|\'([^\'\n]{1,64})\'|‘([^’\n]{1,64})’|“([^”\n]{1,64})”|「([^」\n]{1,64})」|『([^』\n]{1,64})』')
 _PRESERVE_RE = re.compile(r"그대로|원문\s*그대로|보존|유지|변경하지\s*말|원래\s*(?:단어|표현|표기|글자)|인용|keep\s+verbatim|preserve\s+exact|quote\s+(?:the\s+)?original", re.I)
@@ -18,7 +29,7 @@ _SCRIPTS = {k: re.compile(p) for k, p in (
 )}
 
 _DIRECTIVES: tuple[tuple[str, re.Pattern[str]], ...] = tuple((k, re.compile(p, re.I)) for k, p in (
-    ("ko", r"(?:한국어|우리말|한글)(?:로|만으로)\s*(?:답|써|쓰|작성|번역|설명|요약|출력|말해|정리)|\b(?:answer|respond|reply|write|explain|summarize|translate(?:\s+\w+){0,3})\s+(?:in|into)\s+Korean\b"),
+    ("ko", r"(?:한국어|우리말|한글)(?:로만|만으로|으로만|로|만|으로)\s*(?:답|대답|써|쓰|작성|번역|설명|요약|출력|말해|정리|응답|표시)|\b(?:answer|respond|reply|write|explain|summarize|output|speak|translate(?:\s+\w+){0,3})\s+(?:only\s+)?(?:in|into)\s+Korean\b|\buse\s+Korean\b|\bKorean\s+only\b"),
     ("en", r"(?:영어|영문)(?:로|만으로)\s*(?:답|써|쓰|작성|번역|설명|요약|출력)|\b(?:answer|respond|reply|write|explain|summarize|translate(?:\s+\w+){0,3})\s+(?:in|into)\s+English\b"),
     ("de", r"독일어(?:로|만으로)\s*(?:답|써|쓰|작성|번역|설명|요약|출력)|\b(?:answer|respond|reply|write|explain|translate(?:\s+\w+){0,3})\s+(?:in|into)\s+German\b|\bauf\s+Deutsch\b"),
     ("fr", r"프랑스어(?:로|만으로)\s*(?:답|써|쓰|작성|번역|설명|요약|출력)|\b(?:answer|respond|reply|write|explain|translate(?:\s+\w+){0,3})\s+(?:in|into)\s+French\b|\ben\s+fran[cç]ais\b"),
@@ -80,6 +91,35 @@ def _extract_quoted_literals(text: str) -> list[str]:
         if lit and lit not in out:
             out.append(lit)
     return out
+
+
+def _strip_harness_wrappers(text: str) -> str:
+    m_inner = _USER_REQ_INNER_RE.findall(text)
+    s = "\n".join(m_inner) if m_inner else text
+    return _HARNESS_BLOCK_RE.sub(" ", s)
+
+
+_NEG_BEFORE_RE = re.compile(r"(?:\b(?:don'?t|do\s+not|never|not|avoid|stop)\s*)$", re.I)
+_NEG_AFTER_RE = re.compile(r"^(?:\w{0,4}(?:하지\s*말|하지\s*마|말고|말아|금지|안\s*돼|않))", re.I)
+
+
+def _match_directive(text: str) -> str | None:
+    hits: list[tuple[int, str]] = []
+    for lg, pat in _DIRECTIVES:
+        for m in pat.finditer(text):
+            before = text[max(0, m.start() - 20) : m.start()]
+            after = text[m.end() : m.end() + 20]
+            if _NEG_BEFORE_RE.search(before) or _NEG_AFTER_RE.search(after):
+                continue
+            hits.append((m.start(), lg))
+    if not hits:
+        return None
+    hits.sort()
+    return hits[-1][1]
+
+
+def _has_korean_prose(text: str) -> bool:
+    return len(_SCRIPTS["hang"].findall(text)) >= 3 and len(_SCRIPTS["kana"].findall(text)) == 0
 
 
 def strip_excluded_spans(text: str, protected_literals: tuple[str, ...] = ()) -> str:
@@ -190,25 +230,69 @@ def resolve_language_plan(req: dict, messages: list[dict], *, operator_enabled: 
             raise ValueError("multilingual request requires registered profile")
         return RequestPolicyPlan("off", None, None, (), None, True, "multilingual-request", "off/multilingual")
 
-    if _PRESERVE_RE.search(cur_text):
-        for lit in _extract_quoted_literals(cur_text):
+    cur_unwrapped = _strip_harness_wrappers(cur_text)
+    if _PRESERVE_RE.search(cur_unwrapped):
+        for lit in _extract_quoted_literals(cur_unwrapped):
             if lit not in pres and len(pres) < 32: pres.append(lit)
     pres_t = tuple(pres)
 
     target, reason = auth, ("authoritative" if auth else "")
-    # Strip quoted text BEFORE matching directives so quoted instructions like `"answer in Korean"` never hijack routing!
-    unquoted = _QUOTED_RE.sub(" ", strip_excluded_spans(cur_text))
+    # Strip harness wrappers & quoted text BEFORE matching directives so English scaffolding or quoted instructions never hijack routing!
+    unquoted = _QUOTED_RE.sub(" ", strip_excluded_spans(cur_unwrapped))
     if target is None:
-        hits = [(m.start(), lg) for lg, pat in _DIRECTIVES if (m := pat.search(unquoted))]
-        if hits:
-            # Prefer last directive (or earliest unambiguous non-quoted directive)
-            hits.sort()
-            target, reason = hits[-1][1], "explicit-directive"
+        if (d_hit := _match_directive(unquoted)) is not None:
+            target, reason = d_hit, "explicit-directive"
+
+    # Collect recent substantive user turns & system/developer directives for agent/tool-loop continuity
+    recent_user_cleaned: list[str] = []
+    for um in reversed(user_msgs[:-1][-6:]):
+        ut = _content_text(um.get("content"))
+        if ut:
+            uc = _QUOTED_RE.sub(" ", strip_excluded_spans(_strip_harness_wrappers(ut)))
+            if uc.strip():
+                recent_user_cleaned.append(uc)
+
+    sys_directive: str | None = None
+    for sm in messages:
+        if sm.get("role") in ("system", "developer"):
+            st = _content_text(sm.get("content"))
+            if st:
+                sd = _match_directive(_QUOTED_RE.sub(" ", strip_excluded_spans(st)))
+                if sd is not None:
+                    sys_directive = sd
+
     if target is None:
-        det, conf = detect_prose_language(strip_excluded_spans(unquoted, pres_t), min_alpha=4)
-        if det and conf >= 0.55: target, reason = det, "inferred-user-prose"
-        elif user_preferred_lang and user_preferred_lang.lower() in LANG_TO_PROFILE:
-            target, reason = LANG_TO_PROFILE[user_preferred_lang.lower()], "user-preference-fallback"
+        prose_clean = strip_excluded_spans(unquoted, pres_t)
+        # Asymmetric safety: Hangul is uniquely Korean, and `ko` allows Hang+Latn (preserving English code/tools),
+        # whereas `en` hard-blocks 100% of Hangul on GPU. Never let long English harness/code wrappers drown out Hangul!
+        if _has_korean_prose(prose_clean):
+            target, reason = "ko", "inferred-user-hangul"
+        else:
+            det, conf = detect_prose_language(prose_clean, min_alpha=4)
+            if det and conf >= 0.55:
+                target, reason = det, "inferred-user-prose"
+            elif recent_user_cleaned:
+                for prev in recent_user_cleaned:
+                    if (pd := _match_directive(prev)) is not None:
+                        target, reason = pd, "prior-user-directive"
+                        break
+                    if _has_korean_prose(prev):
+                        target, reason = "ko", "prior-user-hangul"
+                        break
+                    pdet, pconf = detect_prose_language(prev, min_alpha=4)
+                    if pdet and pconf >= 0.55:
+                        target, reason = pdet, "prior-user-prose"
+                        break
+            if target is None and sys_directive is not None:
+                target, reason = sys_directive, "system-directive"
+            elif target is None and user_preferred_lang and user_preferred_lang.lower() in LANG_TO_PROFILE:
+                target, reason = LANG_TO_PROFILE[user_preferred_lang.lower()], "user-preference-fallback"
+
+    # Guard against destructive `en` downgrade on multi-turn Korean agent sessions (e.g. English tool-result turn after Korean prompt)
+    if auth is None and target == "en" and reason == "inferred-user-prose":
+        prior_has_ko = any(_match_directive(p) == "ko" or _has_korean_prose(p) for p in recent_user_cleaned[:2])
+        if prior_has_ko or sys_directive == "ko":
+            target, reason = "ko", "ko-over-mixed-en-harness"
 
     if target is None:
         if mode in ("strict", "sealed") or require_protected:
