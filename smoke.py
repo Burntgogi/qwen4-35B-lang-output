@@ -29,16 +29,20 @@ def verify(port: int, timeout: float, disabled: bool) -> None:
     models, _ = post("/v1/models")
     model = models["data"][0]["id"]
 
-    def ask(prompt: str, mode: str = "auto", target: str | None = None, preserve: list[str] | None = None):
+    def ask(prompt: str, mode: str = "auto", target: str | None = None,
+            preserve: list[str] | None = None, tools: list[dict] | None = None):
         lp: dict = {"mode": mode}
         if target:
             lp["target"] = target
         if preserve:
             lp["preserve"] = preserve
-        body, hdr = post("/v1/chat/completions", {
+        payload: dict = {
             "model": model, "messages": [{"role": "user", "content": prompt}],
             "temperature": 0, "max_tokens": 96, "stream": False, "language_policy": lp,
-        })
+        }
+        if tools is not None:
+            payload["tools"] = tools
+        body, hdr = post("/v1/chat/completions", payload)
         choice = body["choices"][0]
         return choice["message"].get("content") or "", choice["finish_reason"], hdr
 
@@ -82,6 +86,17 @@ def verify(port: int, timeout: float, disabled: bool) -> None:
     if hdr4 != "strict;profile=ru" or not reference_allowed_bytes(txt4.encode("utf-8"), "ru"):
         raise RuntimeError(f"Russian strict failed: hdr={hdr4!r} txt={txt4!r}")
     print("PASS: Russian strict allows Cyrillic and blocks Han")
+
+    # 5. Agent/harness English wrapper + tools must NEVER downgrade Korean to English (`en`)!
+    harness_prompt = (
+        "<system-reminder>" + ("Automated workspace rules in English. " * 40) + "</system-reminder>\n"
+        "한글만 출력하라. 안녕하세요라고 짧게 답해 주세요."
+    )
+    dummy_tools = [{"type": "function", "function": {"name": "read_file", "description": "Read a file", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}}}]
+    txt5, _, hdr5 = ask(harness_prompt, tools=dummy_tools)
+    if hdr5 != "strict;profile=ko" or not reference_allowed_bytes(txt5.encode("utf-8"), "ko"):
+        raise RuntimeError(f"Agent harness routing regressed: hdr={hdr5!r} txt={txt5!r}")
+    print("PASS: English harness wrapper + tools stays strict;profile=ko (no en downgrade)")
 
 
 if __name__ == "__main__":

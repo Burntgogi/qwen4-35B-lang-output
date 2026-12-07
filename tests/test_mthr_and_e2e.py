@@ -140,6 +140,7 @@ def test_e2e_mock_strata_http_server_and_smoke():
                 plan = resolve_language_plan(
                     req, req.get("messages", []),
                     operator_enabled=state["enabled"], engine_certified=True,
+                    tools_present=bool(req.get("tools")),
                 )
             except ValueError as exc:
                 self._send_json(400, {"error": {"message": str(exc)}})

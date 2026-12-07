@@ -261,14 +261,25 @@ def test_telemetry_jsonl_is_privacy_safe_and_analyzer_parses_it(tmp_path: Path):
     assert rec["use_mthr"] is True
 
     script = Path(__file__).resolve().parents[1] / "benchmarks" / "analyze_telemetry.py"
+    eng_log = tmp_path / "engine-mainstream.log"
+    eng_log.write_text(
+        "strata serve: q4lp profile=ko rows=2239 fast_greedy=0 gpu_masked=2239 forbid_top1_blocked=2 mthr_triggered=1 extra_allow=4 mthr=2.00 margin=0.50\n"
+        "strata serve: q4lp profile=ko rows=2239 fast_greedy=0 gpu_masked=2239 forbid_top1_blocked=0 mthr_triggered=0 extra_allow=4 mthr=2.00 margin=0.50\n"
+        "strata serve: q4lp profile=ko rows=500 fast_greedy=500 gpu_masked=0 forbid_top1_blocked=0 mthr_triggered=0 extra_allow=4 mthr=2.00 margin=0.50\n",
+        encoding="utf-8",
+    )
     out = subprocess.check_output(
-        [sys.executable, str(script), "--telemetry", str(tel_file), "--json"],
+        [sys.executable, str(script), "--telemetry", str(tel_file), "--engine-log", str(eng_log), "--json"],
         text=True,
     )
     summary = json.loads(out)
     assert summary["routing"]["total"] == 1
     assert summary["routing"]["inferred_en_under_tools"] == 0
     assert summary["routing"]["by_profile"] == {"ko": 1}
+    assert summary["engine"]["total_gpu_requests"] == 2
+    assert summary["engine"]["duplicate_rows_skipped"] == 1
+    assert summary["engine"]["by_profile"]["ko"]["rows"] == 2739
+    assert summary["engine"]["by_profile"]["ko"]["forbid_top1_blocked"] == 2
 
 
 def test_server_patch_preserves_kv_prefix_cache_in_auto_mode():

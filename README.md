@@ -54,7 +54,7 @@ flowchart LR
     H --> I["VisibleStreamGuard<br/>+ X-Strata-Lang-Policy"]
 ```
 
-1. **Request Admission & Dynamic `lang_allow`** ([serving.py](qwen4_lang_policy/serving.py), [registry.py](qwen4_lang_policy/registry.py)): Classifies the target language from explicit `language_policy`, user directives, or prose detection. Dynamically resolves checkpoint-agnostic control tokens (`<think>`, `</think>`, `<tool_call>`, `</tool_call>`) and quoted foreign literals (`preserve_literals`) into a bounded `lang_allow` token ID list.
+1. **Request Admission (`v0.2.1` Script Lattice / Invariant U) & Dynamic `lang_allow`** ([serving.py](qwen4_lang_policy/serving.py), [registry.py](qwen4_lang_policy/registry.py)): Scans all human turns as a pure function (skipping `tool_result`/`function_call_output` parts and stripping agent/IDE XML harness wrappers) and never infers a Latin-only `en` mask when `tools` or harness wrappers are active. In `auto` mode, `messages[0]` is left untouched to preserve long KV prefix caches. Dynamically resolves `<think>`, `</think>`, `<tool_call>`, `</tool_call>` and quoted foreign literals (`preserve_literals`) into a bounded `lang_allow` token ID list.
 2. **UTF-8 Byte-Level DFA + Factored Bitsets** ([ucd.py](qwen4_lang_policy/ucd.py), [qwen4_policy.hpp](native/qwen4_policy.hpp)): Compiles a Unicode 17.0.0 (`UCD-17.0.0`) byte-level DFA into a `< 124 KiB` L2-resident bitset table (`.q4lp`). Reuses the exact same table across quantizations (`UD-Q8_K_XL`, `UD-Q6_K_XL`) whenever the tokenizer matches.
 3. **Theorem 4 Greedy Optimistic Fast-Path** ([qwen4_strata_bridge.hpp](native/qwen4_strata_bridge.hpp)): On greedy decode without penalties, if Strata's unmasked bitplane argmax tokens `h_out[0..T-1]` are already valid in the DFA, the engine skips full 248,320-element FP32 logit materialization and all 3 GPU kernels. This is mathematically exact (`argmax` over the valid set equals the unmasked `argmax`, and `max_forbid <= max_valid` so MTHR cannot trigger).
 4. **L2-Resident GPU Mask + Margin-Aware MTHR** ([qwen4_gpu_mask.cuh](native/qwen4_gpu_mask.cuh)): When masking is needed, root bitsets stay resident in GPU L2 cache (0 bytes PCIe per step). If a forbidden token decisively beats the best valid token (`max_forbid > max_valid + margin`, default `margin=0.5`), Margin-Aware MTHR boosts valid target-script tokens (`+2.0` on `ko`) to rescue natural Korean instead of falling back to awkward English Runner-ups, while leaving normal English technical terms (`HTTP`, `Python`, `API`) 100% untouched.
@@ -97,7 +97,8 @@ Measured with the repeatable outside-judge harness ([benchmarks/live_audit.py](b
 - **Tool Calling (`tools=[get_weather]`)**: `PASS` under both `OFF` and `AUTO` (`extra_allow=4`: `<think>`, `</think>`, `<tool_call>`, `</tool_call>`).
 - **Quoted Foreign Literals (`'累计'`, `'事项'`)**: `PASS` — both quoted words preserved, `0` unquoted Han chars; live GPU telemetry recorded `4` unquoted Han top-1 blocks and `4` MTHR rescues (`fast_greedy=222/230`).
 - **Forced Chinese-Context Pressure (`language_policy={"mode":"strict","target":"ko"}`)**: `PASS` — `0` Han chars, `2` GPU top-1 blocks + `2` MTHR triggers.
-- **Unit & Invariant Suite**: `49 / 49` `pytest` tests passing (exhaustive 1,114,112-codepoint UCD 17.0 proof, C++20 commit-barrier harness, Hypothesis property tests, 5-file Strata patcher AST check, and 4 community-reported regression tests).
+- **Unit & Invariant Suite (`v0.2.1`)**: `58 / 58` `pytest` tests passing (exhaustive 1,114,112-codepoint UCD 17.0 proof, C++20 commit-barrier harness, Hypothesis property tests, 5-file Strata patcher AST check, 4 community-reported regression tests, and 14 agent/harness Script Lattice & privacy-safe telemetry tests).
+- **Live Agent-Harness Telemetry (`v0.2.1`)**: Verified across 223 live tool-calling agent requests (`99.1%` tools active, `74.4%` English tool follow-up turns after Korean prompts) on both servers with **0** unintended `en` downgrades and **0** stream-guard violations.
 
 ### Community-Reported Regression Audit (Nov–Dec 2026)
 
@@ -120,7 +121,7 @@ Reproduced real Qwen4-35B-A3B leakage reports from HuggingFace Discussions ([`#4
 ```bash
 STRATA=/path/to/Strata
 PACK=/path/to/qwen4-pack
-RUNTIME="$HOME/.local/share/qwen4-35B-lang-output/v0.2.0"
+RUNTIME="$HOME/.local/share/qwen4-35B-lang-output/v0.2.1"
 
 python3 release.py prepare \
   --strata "$STRATA" \
@@ -157,6 +158,19 @@ export STRATA_Q4LP_DIR="$RUNTIME/tables"
 export STRATA_Q4LP_MTHR=2.0
 export STRATA_Q4LP_MARGIN=0.5
 export PYTHONPATH="$RUNTIME/source/terminal:${PYTHONPATH:-}"
+
+# Optional v0.2.1 operator knobs (all unset by default in the repository):
+# export STRATA_DEFAULT_PROFILE=ko-open                     # Pure-Latin tool/wrapper fallback: allows Hang+Latn, blocks Han, disables MTHR
+# export STRATA_LANG_TELEMETRY_LOG="$RUNTIME/routing-telemetry.jsonl"  # Privacy-safe metadata JSONL (zero prompt text)
+# export STRATA_Q4LP_INJECT_DIRECTIVE=1                     # Opt-in legacy messages[0] directive injection in auto mode (off by default to preserve KV cache)
+```
+
+Summarize collected telemetry and GPU engine counters anytime with:
+
+```bash
+python3 benchmarks/analyze_telemetry.py \
+  --telemetry "$RUNTIME/routing-telemetry.jsonl" \
+  --engine-log /path/to/engine-mainstream.log
 ```
 
 ## Verification and Rollback

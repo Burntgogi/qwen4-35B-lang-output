@@ -54,7 +54,7 @@ flowchart LR
     H --> I["VisibleStreamGuard<br/>+ X-Strata-Lang-Policy 헤더"]
 ```
 
-1. **요청 분류 및 동적 `lang_allow`** ([serving.py](qwen4_lang_policy/serving.py), [registry.py](qwen4_lang_policy/registry.py)): 명시적 `language_policy`, 언어 지시문, 원문 언어를 판별합니다. 요청에 `tools`나 `thinking`이 있으면 `<tool_call>`/`</tool_call>`, `<think>`/`</think>` 토큰 ID를 토크나이저에서 동적 조회해 허용하고, 인용 보존 요청(`preserve_literals`)의 유효 UTF-8 토큰만 예외 허용합니다.
+1. **요청 분류(`v0.2.1` Script Lattice / Invariant U) 및 동적 `lang_allow`** ([serving.py](qwen4_lang_policy/serving.py), [registry.py](qwen4_lang_policy/registry.py)): 모든 사용자 턴을 순수 함수로 스캔하고(`tool_result`/`function_call_output` 제외, 에이전트·IDE XML 래퍼 제거), `tools`나 하네스 래퍼가 활성화된 상태에서는 Latin 전용 `en` 마스크를 자동 추론하지 않습니다. `auto` 모드에서는 긴 KV 프리픽스 캐시 보존을 위해 `messages[0]`을 변형하지 않습니다. `<tool_call>`/`</tool_call>`, `<think>`/`</think>` 및 인용 보존 요청(`preserve_literals`)만 동적 `lang_allow`로 허용합니다.
 2. **UTF-8 바이트 DFA + 인수분해 비트셋** ([ucd.py](qwen4_lang_policy/ucd.py), [qwen4_policy.hpp](native/qwen4_policy.hpp)): 고정된 Unicode 17.0.0(`UCD-17.0.0`) 기준으로 `< 124 KiB` `.q4lp` 테이블을 컴파일합니다. 토크나이저가 같으면 `UD-Q8_K_XL`, `UD-Q6_K_XL` 등 어떤 양자화에서도 재컴파일 없이 재사용됩니다.
 3. **Theorem 4 Greedy Optimistic Fast-Path** ([qwen4_strata_bridge.hpp](native/qwen4_strata_bridge.hpp)): 페널티 없는 Greedy 디코딩에서 Strata의 unmasked argmax(`h_out[0..T-1]`)가 전 행 유효하면 248,320 FP32 로짓 전개와 GPU 커널 3개를 수학적 무손실로 전부 생략합니다.
 4. **GPU L2 상주 마스킹 + Margin-Aware MTHR** ([qwen4_gpu_mask.cuh](native/qwen4_gpu_mask.cuh)): 마스킹이 필요한 스텝에서는 GPU L2에 상주한 루트 비트셋을 PCIe 전송 0바이트로 적용합니다. 금지 토큰이 유효 1순위를 `margin(0.5)` 이상 앞설 때만 대상 언어 토큰에 `+2.0` 부스트를 걸어 어색한 영어 대체 대신 자연스러운 한국어를 살리고, 정상 영어 기술어(`HTTP`, `Python`, `API`)는 100% 그대로 둡니다.
@@ -97,7 +97,8 @@ flowchart LR
 - **Tool Calling (`get_weather`)**: `OFF`/`AUTO` 모두 정상 호출 (`extra_allow=4`: `<think>`, `</think>`, `<tool_call>`, `</tool_call>`).
 - **인용 외국어 보존 (`'累计'`, `'事项'`)**: 두 인용어 보존 + 미인용 한자 `0자`, GPU 텔레메트리에서 미인용 한자 1순위 `4회` 차단 및 MTHR `4회` 발동 확인.
 - **강제 중국어 프롬프트 압박 (`strict`/`ko`)**: 한자 `0자`, GPU 1순위 차단 `2회` + MTHR `2회` 발동 확인.
-- **자동 테스트**: `pytest` **49 / 49 통과** (1,114,112 전 유니코드 코드포인트 전수 증명, C++20 커밋 배리어 하네스, Hypothesis 속성 테스트, Strata 5파일 패처 AST 검증, 커뮤니티 보고 회귀 4종).
+- **자동 테스트 (`v0.2.1`)**: `pytest` **58 / 58 통과** (1,114,112 전 유니코드 코드포인트 전수 증명, C++20 커밋 배리어 하네스, Hypothesis 속성 테스트, Strata 5파일 패처 AST 검증, 커뮤니티 보고 회귀 4종, 에이전트·하네스 Script Lattice 및 텔레메트리 회귀 14종).
+- **실사용 에이전트 텔레메트리 (`v0.2.1`)**: 실서버 2대 툴콜 트래픽 223건(`tools=True` 99.1%, 한국어 후속 영어 툴 턴 74.4%)에서 `en` 오추론 **0건**, 스트림 가드 위반 **0건** 확인.
 
 ### 커뮤니티 보고 누출 사례 검증 (2026-11 ~ 2026-12)
 
@@ -120,7 +121,7 @@ flowchart LR
 ```bash
 STRATA=/path/to/Strata
 PACK=/path/to/qwen4-pack
-RUNTIME="$HOME/.local/share/qwen4-35B-lang-output/v0.2.0"
+RUNTIME="$HOME/.local/share/qwen4-35B-lang-output/v0.2.1"
 
 python3 release.py prepare \
   --strata "$STRATA" \
@@ -153,6 +154,19 @@ export STRATA_Q4LP_DIR="$RUNTIME/tables"
 export STRATA_Q4LP_MTHR=2.0
 export STRATA_Q4LP_MARGIN=0.5
 export PYTHONPATH="$RUNTIME/source/terminal:${PYTHONPATH:-}"
+
+# v0.2.1 선택 운영 환경변수 (저장소 기본값은 모두 미설정):
+# export STRATA_DEFAULT_PROFILE=ko-open                     # 순수 라틴 툴/래퍼 요청 기본 폴백: Hang+Latn 허용, 한자 차단, MTHR 비활성
+# export STRATA_LANG_TELEMETRY_LOG="$RUNTIME/routing-telemetry.jsonl"  # 프라이버시 안전 메타데이터 JSONL (프롬프트 원문 미기록)
+# export STRATA_Q4LP_INJECT_DIRECTIVE=1                     # auto 모드에서 messages[0] 지시문 주입 옵트인 (기본 OFF로 KV 캐시 보존)
+```
+
+수집된 라우팅·GPU 텔레메트리 집계:
+
+```bash
+python3 benchmarks/analyze_telemetry.py \
+  --telemetry "$RUNTIME/routing-telemetry.jsonl" \
+  --engine-log /path/to/engine-mainstream.log
 ```
 
 ## 검증 및 롤백

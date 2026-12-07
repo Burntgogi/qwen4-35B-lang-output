@@ -114,29 +114,54 @@ def summarize_engine_log(path: Path) -> dict:
         }
     )
     total = 0
+    duplicate_rows_skipped = 0
+    prev_sig: tuple | None = None
+    prev_was_dedup = False
     with path.open("r", encoding="utf-8", errors="replace") as fh:
         for line in fh:
             m = _ENGINE_RE.search(line)
             if not m:
                 continue
-            total += 1
-            d = per_prof[m.group("profile")]
-            d["requests"] += 1
-            d["rows"] += int(m.group("rows"))
-            d["fast_greedy"] += int(m.group("fast_greedy"))
-            d["gpu_masked"] += int(m.group("gpu_masked"))
+            prof = m.group("profile")
+            rows = int(m.group("rows"))
+            fg = int(m.group("fast_greedy"))
+            gm = int(m.group("gpu_masked"))
             fb = int(m.group("forbid"))
+            mh = int(m.group("mthr_hits"))
+            ea = int(m.group("extra_allow"))
+            mthr_v = m.group("mthr")
+            margin_v = m.group("margin")
+            sig = (prof, rows, fg, gm, ea, mthr_v, margin_v)
+            # Deduplicate 2nd identical flush line emitted per request on --pipeline-windows 2 (already zeroed counters)
+            if prev_sig == sig and not prev_was_dedup and fb == 0 and mh == 0:
+                duplicate_rows_skipped += 1
+                prev_was_dedup = True
+                continue
+            prev_sig = sig
+            prev_was_dedup = False
+            total += 1
+            d = per_prof[prof]
+            d["requests"] += 1
+            d["rows"] += rows
+            d["fast_greedy"] += fg
+            d["gpu_masked"] += gm
             d["forbid_top1_blocked"] += fb
             if fb > 0:
                 d["requests_with_blocks"] += 1
             if fb > d["max_forbid_single_req"]:
                 d["max_forbid_single_req"] = fb
-            d["mthr_triggered"] += int(m.group("mthr_hits"))
-            if float(m.group("mthr")) > 0.0:
+            d["mthr_triggered"] += mh
+            if float(mthr_v) > 0.0:
                 d["mthr_enabled_reqs"] += 1
-            if int(m.group("extra_allow")) > 0:
+            if ea > 0:
                 d["extra_allow_reqs"] += 1
-    return {"exists": True, "path": str(path), "total_gpu_requests": total, "by_profile": dict(per_prof)}
+    return {
+        "exists": True,
+        "path": str(path),
+        "total_gpu_requests": total,
+        "duplicate_rows_skipped": duplicate_rows_skipped,
+        "by_profile": dict(per_prof),
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -175,7 +200,10 @@ def main(argv: list[str] | None = None) -> int:
         if not eng["exists"]:
             print(f"File not found: {eng['path']}")
         else:
-            print(f"Path: {eng['path']} | Total GPU-protected requests: {eng['total_gpu_requests']}")
+            print(
+                f"Path: {eng['path']} | Total GPU-protected requests: {eng['total_gpu_requests']} "
+                f"(duplicate flush lines skipped: {eng['duplicate_rows_skipped']})"
+            )
             for prof, st in sorted(eng["by_profile"].items()):
                 fg_pct = (100.0 * st["fast_greedy"] / st["rows"]) if st["rows"] else 0.0
                 print(
