@@ -2,7 +2,7 @@
 
 <h1 align="center">qwen4-35B-lang-output<br>Zero-Overhead Multilingual Output Policy for Qwen4 on Strata</h1>
 
-<p align="center">A checkpoint-agnostic UTF-8 byte-level DFA, L2-resident GPU bitset mask, Theorem 4 greedy fast-path, and Margin-Aware MTHR add-on for Strata 0.1.75.1. Blocks cross-script leaks (such as Han or Cyrillic characters in Korean, English, or Russian replies) without modifying model weights.</p>
+<p align="center">A checkpoint-agnostic UTF-8 byte-level DFA, L2-resident GPU bitset mask, Theorem 4 greedy fast-path, and Margin-Aware MTHR add-on for Strata 0.1.75.1–0.1.77 (MTP &amp; Qwen4 DFlash2). Blocks cross-script leaks (such as Han or Cyrillic characters in Korean, English, or Russian replies) without modifying model weights.</p>
 
 <p align="center">
   <a href="https://burntgogi.github.io/qwen4-35B-lang-output/"><img src="docs/assets/infographic-en.png" width="100%" alt="One-page overview of qwen4-35B-lang-output architecture, Theorem 4 fast-path, Margin-Aware MTHR, and live GPU benchmarks"></a>
@@ -26,7 +26,7 @@
   <a href="docs/security-audit.md">Security &amp; Privacy Audit</a>
 </p>
 
-> Built as the multilingual Qwen4 successor to [Burntgogi/qwen38-fn-ko-output](https://github.com/Burntgogi/qwen38-fn-ko-output). It runs as an independent repository targeting **Strata 0.1.75.1** (`q4_lite`, `--pipeline-windows 2`, `--layer-split`, MTP speculative decoding) and **15 language profiles**.
+> Built as the multilingual Qwen4 successor to [Burntgogi/qwen38-fn-ko-output](https://github.com/Burntgogi/qwen38-fn-ko-output). It runs as an independent repository targeting **Strata 0.1.75.1 – 0.1.77 (`v0.2.29`)** (`q4_lite`, `--pipeline-windows 2`, `--layer-split`, MTP &amp; Qwen4 DFlash2 speculative decoding) and **15 language profiles**.
 
 ---
 
@@ -45,7 +45,7 @@ flowchart LR
     A["HTTP Request<br/>OpenAI / Responses / Anthropic"] --> B["Service.prepare()<br/>Route profile &amp; build lang_allow"]
     B --> C{"Policy Active?"}
     C -- "No (off / abstain)" --> Z["Original Strata Path<br/>0% change"]
-    C -- "Yes" --> D["Decode Window (T = 1..5)<br/>--spec &amp; --pipeline-windows 2"]
+    C -- "Yes" --> D["Decode Window (T = 1..6 for --spec 6, max 16)<br/>MTP / DFlash2 &amp; --pipeline-windows 2"]
     D --> E{"Theorem 4 Fast-Path?<br/>Greedy &amp; all T argmax valid"}
     E -- "Yes (~99.8% greedy rows)" --> G["Skip 248K logits &amp;<br/>all 3 GPU kernels (~0 us)"]
     E -- "No (sampled or leak spike)" --> F["GPU L2 Bitset Mask<br/>+ Margin-Aware MTHR<br/>+ Sentinel Guard (-1/-2)"]
@@ -78,7 +78,7 @@ All **15 profiles** are defined against pinned **UCD 17.0.0** ([ucd.py](qwen4_la
 
 - **Same-script switches**: Script-level GPU masking guarantees 0% cross-script leaks (e.g., Han in `ko`/`en`/`ru`), but cannot distinguish languages that share the same script (e.g., `en` vs `de`/`fr`, or shared Han characters between `zh-Hans` and `zh-Hant`). Those cases rely on the system directive and [serving.py](qwen4_lang_policy/serving.py) drift detection.
 - **Pass-through paths**: Requests using `response_format` JSON schema / structured output, `logprobs`, multimodal image turns, or explicit multilingual parallel tables automatically abstain in `auto` mode (`X-Strata-Lang-Policy: off/...`) and return HTTP 400 if forced with `mode: "strict"`.
-- **Target Strata build**: Verified against **Strata 0.1.75.1** (upstream commit `e654c31512de7dce66cd767c210ffb28d8e26fb9`, `STRATA_GEOMETRY=q4_lite`, CUDA `sm_86`). Other versions require patch-anchor and live verification.
+- **Target Strata builds**: Verified against **Strata 0.1.75.1** (`e654c31512de7dce66cd767c210ffb28d8e26fb9`, MTP) and **Strata 0.1.77 / `v0.2.29`** (`3f72fa282`, MTP &amp; Qwen4 DFlash2 `--draft dflash2 --draft-tap block-input --spec 6`, `STRATA_GEOMETRY=q4_lite`, CUDA `sm_86`). Other versions require patch-anchor and live verification.
 
 ## Measured Live Results
 
@@ -97,8 +97,9 @@ Measured with the repeatable outside-judge harness ([benchmarks/live_audit.py](b
 - **Tool Calling (`tools=[get_weather]`)**: `PASS` under both `OFF` and `AUTO` (`extra_allow=4`: `<think>`, `</think>`, `<tool_call>`, `</tool_call>`).
 - **Quoted Foreign Literals (`'累计'`, `'事项'`)**: `PASS` — both quoted words preserved, `0` unquoted Han chars; live GPU telemetry recorded `4` unquoted Han top-1 blocks and `4` MTHR rescues (`fast_greedy=222/230`).
 - **Forced Chinese-Context Pressure (`language_policy={"mode":"strict","target":"ko"}`)**: `PASS` — `0` Han chars, `2` GPU top-1 blocks + `2` MTHR triggers.
-- **Unit & Invariant Suite (`v0.2.1`)**: `58 / 58` `pytest` tests passing (exhaustive 1,114,112-codepoint UCD 17.0 proof, C++20 commit-barrier harness, Hypothesis property tests, 5-file Strata patcher AST check, 4 community-reported regression tests, and 14 agent/harness Script Lattice & privacy-safe telemetry tests).
+- **Unit & Invariant Suite (`v0.2.2`)**: `66 passed, 5 skipped` in offline `pytest` (the 5 skipped tests require optional local Qwen4 tokenizer / Strata checkout cache; covers exhaustive 1,114,112-codepoint UCD 17.0 proof, C++20 commit-barrier harness, Hypothesis property tests, Strata `0.1.75.1`/`0.1.77` dual-anchor, extra decode-call fail-closed guard, `adapt_thr` cleanup, DFlash2 OOM-retry `WindowScope` regression tests, 4 community-reported regression tests, and 14 agent/harness Script Lattice & privacy-safe telemetry tests).
 - **Live Agent-Harness Telemetry (`v0.2.1`)**: Verified across 223 live tool-calling agent requests (`99.1%` tools active, `74.4%` English tool follow-up turns after Korean prompts) on both servers with **0** unintended `en` downgrades and **0** stream-guard violations.
+- **Live Qwen4 DFlash2 Verification (`v0.2.2`, Strata `0.1.77`)**: Verified on Dual RTX 3090 (`UD-Q8_K_XL` + BF16 PLE, `512K` context, `--kv int8`, `--draft dflash2 --draft-tap block-input --spec 6`, `0.00 GiB` expert RAM spill): **223.1 tok/s** Korean decode, **8,486 tok/s** 15K prefill, `X-Strata-Lang-Policy: strict;profile=ko`, `rows=213` / `fast_greedy=213` / `cjk_chars=0` on normal Korean, and `cjk_chars=0` (`gpu_masked=1`, `forbid_top1_blocked=1`, `mthr_triggered=1`) under adversarial Han-forcing prompts. Also deployed and live-verified on RTX 3070 Ti + RTX 3070 (`UD-Q6_K_XL`, Strata `0.1.77`).
 
 ### Community-Reported Regression Audit (Nov–Dec 2026)
 
@@ -121,7 +122,7 @@ Reproduced real Qwen4-35B-A3B leakage reports from HuggingFace Discussions ([`#4
 ```bash
 STRATA=/path/to/Strata
 PACK=/path/to/qwen4-pack
-RUNTIME="$HOME/.local/share/qwen4-35B-lang-output/v0.2.1"
+RUNTIME="$HOME/.local/share/qwen4-35B-lang-output/v0.2.2"
 
 python3 release.py prepare \
   --strata "$STRATA" \
@@ -218,7 +219,7 @@ python3 -m pytest -v
 
 ## References and Upstream Sources
 
-- **Upstream inference engine**: [Niko1221/Strata](https://github.com/Niko1221/Strata) (`0.1.75.1`, commit `e654c31512de7dce66cd767c210ffb28d8e26fb9`, MIT License) — target runtime and patch anchors.
+- **Upstream inference engine**: [Niko1221/Strata](https://github.com/Niko1221/Strata) (`0.1.75.1` commit `e654c31512de7dce66cd767c210ffb28d8e26fb9` through `0.1.77` / `v0.2.29` commit `3f72fa282`, MIT License) — target runtime and patch anchors.
 - **Architectural predecessor**: [Burntgogi/qwen38-fn-ko-output](https://github.com/Burntgogi/qwen38-fn-ko-output) — prior Qwen 3.8 Flash Next Korean output-policy repository and documentation pattern.
 - **Target model & evaluation quantizations**: [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) (248,320-token byte-BPE vocabulary) and [unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) (`UD-Q8_K_XL`, `UD-Q6_K_XL` used in live benchmarks).
 - **Unicode script tables**: [Unicode Character Database (UCD) 17.0.0](https://www.unicode.org/Public/17.0.0/ucd/) ([Unicode License v3](https://www.unicode.org/license.txt)).

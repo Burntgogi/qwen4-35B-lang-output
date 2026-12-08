@@ -1,4 +1,4 @@
-"""Isolated release manager for Qwen4 Language Policy on Strata 0.1.75.1."""
+"""Isolated release manager for Qwen4 Language Policy on Strata 0.1.75.1 - 0.1.77."""
 from __future__ import annotations
 import argparse
 import hashlib

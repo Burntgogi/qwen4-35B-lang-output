@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "qwen4-35B-lang-output"
-version = "0.2.1"
+version = "0.2.2"
 description = "Zero-overhead UTF-8 DFA + GPU L2 bitset multilingual output policy for Qwen4 on Strata"
 readme = "README.md"
 license = { file = "LICENSE" }

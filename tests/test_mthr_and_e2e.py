@@ -176,3 +176,213 @@ def test_e2e_mock_strata_http_server_and_smoke():
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def _make_synthetic_strata_tree(root: Path, *, mode: str) -> None:
+    """Create minimal synthetic Strata 5-file tree matching 0.1.75.1/0.1.76 or 0.1.77 anchors."""
+    files: dict[str, str] = {
+        "engine/include/strata/kernels/sampler.hpp": (
+            "struct SamplerParams {\n"
+            "    bool gumbel = false;         // STRATA_SPEC_GUMBEL=1: Gumbel-max pick keyed by (seed, counter, token id) - see sampler.cu\n"
+            "};\n"
+            "void sample_tokens(const float* logits, int n_tokens, int n_vocab, const int* history, int history_len,\n"
+            "                   const SamplerParams& p, int* out, void* stream);\n"
+        ),
+        "engine/src/kernels/cuda/sampler.cu": (
+            "namespace strata::kernels {\n"
+            "void f() {\n"
+            "    const cudaError_t e = cudaGetLastError();\n"
+            "    if (e != cudaSuccess) {\n"
+            "        std::fprintf(stderr, \"sample_tokens launch: %s\\n\", cudaGetErrorString(e));\n"
+            "    }\n"
+            "    if (p.greedy || p.temperature <= 0.0f) {\n"
+            "        // Without penalties (shmem == 0: no window) on sm_90+\n"
+            "        // A tie between two `-inf` candidates leaves `wi == n_vocab`, and the serial version answered 0.\n"
+            "        if (lane == 0) out[t] = (wi < n_vocab) ? wi : 0;\n"
+            "    }\n"
+            "}\n"
+            "}  // namespace strata::kernels\n"
+        ),
+        "engine/src/core/verify.cpp": (
+            "bool Verifier::run() {\n"
+            "    const bool sampled = !sampling_.greedy && sampling_.temperature > 0.0f;\n"
+            "    if (head_sampling_ && (sampled || hist_d_ != nullptr || sampling_.logit_bias != nullptr)) {\n"
+            "        ensure_full_logits(T, false);\n"
+            "        ensure_head_logits(T);\n"
+            "        SamplerParams sp = sampling_;\n"
+            "        sp.counter = (uint64_t) pos0;\n"
+            "        if (judged) ++spec_windows;\n"
+            "        else sample_tokens(head_logits_, T, (int) n_vocab_, hist_d_, hist_len_, sp, m_out_, cs_);\n"
+            "        if (cudaStreamSynchronize(cs_) != cudaSuccess) {   // m_out_ is the mapped h_out_: synced, it is readable\n"
+            "            err = \"verify: the head sampling failed\";\n"
+            "            return false;\n"
+            "        }\n"
+            "    }\n"
+            "    return true;\n"
+            "}\n"
+            "bool Verifier::pl_finish() {\n"
+            "    if (head_sampling_ && (sampled || hist_d_ != nullptr || sampling_.logit_bias != nullptr)) {\n"
+            "        ensure_full_logits(T, false);   // run()'s host-side sampling, Philox(seed, pos0 + t)\n"
+            "        SamplerParams sp = sampling_;\n"
+            "        sp.counter = (uint64_t) last_pos0_;\n"
+            "        sample_tokens(head_logits_, T, (int) n_vocab_, hist_d_, hist_len_, sp, m_out_, cs_);\n"
+            "        if (cudaStreamSynchronize(cs_) != cudaSuccess) {\n"
+            "            err = \"verify: the head sampling failed\";\n"
+            "            return false;\n"
+            "        }\n"
+            "    }\n"
+            "    return true;\n"
+            "}\n"
+        ),
+        "terminal/serve/server.py": (
+            "import os\nfrom pathlib import Path\n"
+            "from serve import logit_bias as bias_api  # noqa: E402\n"
+            "class StrataEngine:\n"
+            "    @staticmethod\n"
+            "    def projection_key(s): return ''\n"
+            "    def _k(self, keys, sampling):\n"
+            "        return keys + StrataEngine.projection_key(sampling) + bias_api.engine_key(sampling.get(\"logit_bias\"))\n"
+            "class Service:\n"
+            "    def prepare(self, req, messages, tools, kwargs):\n"
+            "        # Cached tool images are references in browser history, never arbitrary file paths or huge base64 strings.\n"
+            "        return req\n"
+            "    def run(self, ids, thinking, tools, max_new, sampling, cancel, force, declared_only, deferred):\n"
+            "        if True:\n"
+            "            yield from self._run(ids, thinking, tools, max_new, sampling, cancel, force, declared_only, deferred)\n"
+            "class H:\n"
+            "        def end_headers(self):\n"
+            "            # HTTP/1.0 without keep-alive:\n"
+            "            pass\n"
+            "        def d(self, req, messages, tools, max_new, thinking, ids):\n"
+            "            _debug_req(\"openai\", req, messages, tools, max_new, thinking, len(ids))\n"
+            "            _debug_req(\"responses\", req, messages, tools, max_new, thinking, len(ids))\n"
+            "            _debug_req(\"anthropic\", req, messages, tools, max_new, thinking, len(ids))\n"
+        ),
+    }
+
+    if mode == "0.1.75.1":
+        ver_block = (
+            "                if (!ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err) || drive.d.failed) {\n"
+            "                    return 1;\n"
+            "                }\n"
+        )
+    elif mode == "0.1.77":
+        ver_block = (
+            "                bool run_ok = ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
+            "                while (!run_ok && !drive.d.failed && req_df2 && T > 1 && !first_window && !merged && !gated_proposal &&\n"
+            "                       err.find(\"out of memory\") != std::string::npos) {\n"
+            "                    --T;\n"
+            "                    run_ok = ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
+            "                }\n"
+            "                if (!run_ok || drive.d.failed) {\n"
+            "                    return 1;\n"
+            "                }\n"
+        )
+    elif mode == "0.1.77_missing_retry":
+        ver_block = (
+            "                bool run_ok = ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
+            "                if (!run_ok || drive.d.failed) return 1;\n"
+        )
+    elif mode == "0.1.77_bad_order":
+        ver_block = (
+            "                    run_ok = ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
+            "                bool run_ok = ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
+        )
+    elif mode == "0.1.77_extra_decode_call":
+        ver_block = (
+            "                bool run_ok = ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
+            "                while (!run_ok && !drive.d.failed && req_df2 && T > 1) {\n"
+            "                    --T;\n"
+            "                    run_ok = ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
+            "                }\n"
+            "                if (fallback_flag) run_ok = ver.run(1, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
+        )
+    elif mode == "0.1.75.1_extra_decode_call":
+        ver_block = (
+            "                if (!ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err) || drive.d.failed) { return 1; }\n"
+            "                if (fallback_flag) ver.run(1, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
+        )
+    elif mode == "both":
+        ver_block = (
+            "                if (!ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err) || drive.d.failed) {}\n"
+            "                bool run_ok = ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
+            "                    run_ok = ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
+        )
+    else:
+        ver_block = "                // unknown ver.run layout\n"
+
+    files["engine/src/program/generate.cpp"] = (
+        "int main() {\n"
+        "            // Prefill ver.run outside decode slice must be allowed:\n"
+        "            bool wok = ver.run(t, wtok.data(), 0, win_pool_fn, win_pool_user, wout.data(), werr);\n"
+        "            bool req_bias_present = false;\n"
+        "                    else if (key == \"pen_from\") req_pen_from = std::atoll(tok.c_str() + eq + 1);\n"
+        "            std::string emb_path;\n"
+        "            if (geni && endp != nullptr) {}\n"
+        "                            if (!v.pl_finish(outp.data(), err)) return die(err);\n"
+        "                    if (!V1(A).pl_commit_async(a + 1, err)) return die(err);\n"
+        + ver_block
+        + "                if (!ver.commit(a + 1, err)) { return 1; }\n"
+        "            if (yielded_at >= 0) std::printf(\"YIELDED %d %lld\\n\", yielded_slot, (long long) yielded_at);\n"
+        "}\n"
+    )
+    for rel, text in files.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+
+
+def test_patch_strata_0177_dflash2_and_oom_retry_window_scope(tmp_path: Path):
+    """Verify Strata 0.1.77 patches BOTH initial ver.run and DFlash2 OOM retry loop with WindowScope and enables use_df2."""
+    _make_synthetic_strata_tree(tmp_path, mode="0.1.77")
+    patched = patch_strata_01751(tmp_path)
+    gen = patched["engine/src/program/generate.cpp"]
+
+    # DFlash2 (use_df2) is now permitted while o.batch and coupled-mtp stay blocked.
+    assert "|| use_df2" not in gen
+    assert "o.batch ||" in gen
+    assert "(use_mtp && mtp.coupled())" in gen
+
+    # Both initial call and OOM narrow-window retry invoke q4lp_run_ver() (wrapped in WindowScope).
+    assert "auto q4lp_run_ver = [&]() -> bool {" in gen
+    assert "bool run_ok = q4lp_run_ver();" in gen
+    assert "                    run_ok = q4lp_run_ver();" in gen
+    # Prefill ver.run outside decode slice stays intact (+1), and inside decode slice only the 2 calls inside q4lp_run_ver remain.
+    pl = gen.index("if (!V1(A).pl_commit_async(a + 1, err)) return die(err);")
+    yd = gen.index('if (yielded_at >= 0) std::printf("YIELDED %d %lld\\n", yielded_slot, (long long) yielded_at);')
+    assert gen[pl:yd].count("ver.run(") == 2
+    assert gen.count("ver.run(") == 3
+    # Serial commit_barrier rejection joins adapt_thr before returning to avoid std::terminate().
+    assert "if (adapt_thr.joinable()) adapt_thr.join();\n                        std::printf(\"ERR q4lp: commit barrier rejected token before ver.commit\\n\");" in gen
+
+
+def test_patch_strata_01751_legacy_compat(tmp_path: Path):
+    """Verify legacy Strata 0.1.75.1 / 0.1.76 anchor remains supported without regression."""
+    _make_synthetic_strata_tree(tmp_path, mode="0.1.75.1")
+    patched = patch_strata_01751(tmp_path)
+    gen = patched["engine/src/program/generate.cpp"]
+    assert "|| use_df2" not in gen
+    assert "const bool q4lp_run_ok = [&] {" in gen
+    assert "if (!q4lp_run_ok || drive.d.failed) {" in gen
+    pl = gen.index("if (!V1(A).pl_commit_async(a + 1, err)) return die(err);")
+    yd = gen.index('if (yielded_at >= 0) std::printf("YIELDED %d %lld\\n", yielded_slot, (long long) yielded_at);')
+    assert gen[pl:yd].count("ver.run(") == 2
+    assert gen.count("ver.run(") == 3
+
+
+@pytest.mark.parametrize(
+    "bad_mode",
+    [
+        "0.1.77_missing_retry",
+        "0.1.77_bad_order",
+        "0.1.77_extra_decode_call",
+        "0.1.75.1_extra_decode_call",
+        "both",
+        "unknown",
+    ],
+)
+def test_patch_strata_fail_closed_on_mismatched_ver_run_anchors(tmp_path: Path, bad_mode: str):
+    """Fail closed if Strata 0.1.77 OOM retry anchor is missing/reordered or anchors are ambiguous."""
+    _make_synthetic_strata_tree(tmp_path, mode=bad_mode)
+    with pytest.raises(ValueError, match="ver.run"):
+        patch_strata_01751(tmp_path)

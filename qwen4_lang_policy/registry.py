@@ -1,10 +1,11 @@
-"""Deny-by-default checkpoint qualification registry, strict KV recovery guard, and REAL Strata 0.1.75.1 patcher."""
+"""Deny-by-default checkpoint qualification registry, strict KV recovery guard, and REAL Strata 0.1.75.1-0.1.77 patcher."""
 from __future__ import annotations
 import ast
 from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
+import re
 import threading
 import numpy as np
 from .engine import INVALID_STATE, STATUS_EMPTY_SUPPORT, STATUS_OK, PolicyEngine, VisibleStreamGuard, VisibleStreamViolation, VocabPack
@@ -193,15 +194,89 @@ def _sub1(src: str, pairs: list[tuple[str, str]], name: str) -> str:
     return src
 
 
+_VER_RUN_CALL_RE = re.compile(r"\bver\s*\.\s*run\s*\(")
+
+
+def _patch_generate_ver_run(src: str) -> str:
+    """Patch generate.cpp serve decode ver.run() call site(s) for Strata 0.1.75.1/0.1.76 or 0.1.77.
+
+    Scoped to the serve serial decode slice [pl_commit_async .. YIELDED] and fail-closed if ANY
+    extra/unrecognized `ver.run(...)` call appears inside that slice (preventing unscoped bypasses).
+    """
+    pl_anchor = "if (!V1(A).pl_commit_async(a + 1, err)) return die(err);"
+    yd_anchor = 'if (yielded_at >= 0) std::printf("YIELDED %d %lld\\n", yielded_slot, (long long) yielded_at);'
+    if src.count(pl_anchor) != 1 or src.count(yd_anchor) != 1:
+        raise ValueError("engine/src/program/generate.cpp: could not locate unique serve decode slice boundaries")
+    pl_pos = src.index(pl_anchor)
+    yd_pos = src.index(yd_anchor)
+    if yd_pos <= pl_pos:
+        raise ValueError("engine/src/program/generate.cpp: invalid serve decode slice order")
+
+    seg = src[pl_pos:yd_pos]
+    old_01751 = "                if (!ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err) || drive.d.failed) {"
+    old_0177_init = "                bool run_ok = ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);"
+    old_0177_retry = "                    run_ok = ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);"
+    n_75 = seg.count(old_01751)
+    n_77 = seg.count(old_0177_init)
+    total_ver_runs = len(_VER_RUN_CALL_RE.findall(seg))
+
+    if n_77 == 1 and n_75 == 0:
+        n_retry = seg.count(old_0177_retry)
+        if n_retry != 1:
+            raise ValueError(
+                f"engine/src/program/generate.cpp: expected 1 Strata 0.1.77 OOM retry ver.run match (found {n_retry})"
+            )
+        init_pos = seg.index(old_0177_init)
+        retry_pos = seg.index(old_0177_retry)
+        if retry_pos <= init_pos:
+            raise ValueError("engine/src/program/generate.cpp: Strata 0.1.77 retry ver.run precedes initial call")
+        if total_ver_runs != 2:
+            raise ValueError(
+                f"engine/src/program/generate.cpp: unexpected extra ver.run() call in Strata 0.1.77 decode slice (found {total_ver_runs}, expected 2)"
+            )
+        new_0177_init = (
+            "                auto q4lp_run_ver = [&]() -> bool {\n"
+            "                    if (!q4lp_active_policy) return ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
+            "                    auto q4lp_w = qwen4::strata_bridge::preview_window(*q4lp_active_policy, q4lp_state, window.data(), T, merged, produced_n, max_new, req_lang_mthr, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, req_lang_margin, &q4lp_tel);\n"
+            "                    qwen4::strata_bridge::WindowScope q4lp_scope(&q4lp_w);\n"
+            "                    return ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
+            "                };\n"
+            "                bool run_ok = q4lp_run_ver();"
+        )
+        seg = seg.replace(old_0177_init, new_0177_init, 1)
+        seg = seg.replace(old_0177_retry, "                    run_ok = q4lp_run_ver();", 1)
+        return src[:pl_pos] + seg + src[yd_pos:]
+    if n_75 == 1 and n_77 == 0:
+        if total_ver_runs != 1:
+            raise ValueError(
+                f"engine/src/program/generate.cpp: unexpected extra ver.run() call in Strata 0.1.75.1 decode slice (found {total_ver_runs}, expected 1)"
+            )
+        new_01751 = (
+            "                const bool q4lp_run_ok = [&] {\n"
+            "                    if (!q4lp_active_policy) return ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
+            "                    auto q4lp_w = qwen4::strata_bridge::preview_window(*q4lp_active_policy, q4lp_state, window.data(), T, merged, produced_n, max_new, req_lang_mthr, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, req_lang_margin, &q4lp_tel);\n"
+            "                    qwen4::strata_bridge::WindowScope q4lp_scope(&q4lp_w);\n"
+            "                    return ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
+            "                }();\n"
+            "                if (!q4lp_run_ok || drive.d.failed) {"
+        )
+        seg = seg.replace(old_01751, new_01751, 1)
+        return src[:pl_pos] + seg + src[yd_pos:]
+    raise ValueError(
+        f"engine/src/program/generate.cpp: expected unique Strata 0.1.75.1 or 0.1.77 ver.run anchor (found legacy={n_75}, v0177={n_77})"
+    )
+
+
 def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None) -> dict[str, str]:
-    """Generate COMPLETE compilable Strata 0.1.75.1 (209be8e612) 5-file zero-copy GPU enforcement patch.
+    """Generate COMPLETE compilable Strata 0.1.75.1 - 0.1.77 (v0.2.29) 5-file zero-copy GPU enforcement patch.
 
     Covers:
     1. engine/include/strata/kernels/sampler.hpp: SamplerParams.q4lp_strict + q4lp_apply_mask_and_sample_gpu decl
     2. engine/src/kernels/cuda/sampler.cu: L2-resident factored bitset GPU kernel + MTHR + sentinel guard (off-path untouched!)
     3. engine/src/core/verify.cpp: BOTH Verifier::run() AND Verifier::pl_finish() zero-copy GPU bitset mask + sentinel check
-    4. engine/src/program/generate.cpp: lang_profile=/lang_mthr= request keys, policy load, WindowScope on run() & pl_finish(),
-       AND post-STRATA_FOLLOW commit_barrier BEFORE ver.commit() / pl_commit_async()!
+    4. engine/src/program/generate.cpp: lang_profile=/lang_mthr= request keys, policy load, WindowScope on run() (incl.
+       Strata 0.1.77 DFlash2 + OOM narrow-window retry loop) & pl_finish(), AND post-STRATA_FOLLOW commit_barrier BEFORE
+       ver.commit() / pl_commit_async()!
     5. terminal/serve/server.py: resolve_language_plan in Service.prepare(), VisibleStreamGuard on all visible content in
        Service.run() (OpenAI + Responses + Anthropic), engine key forwarding, and X-Strata-Lang-Policy header!
     """
@@ -412,7 +487,7 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "            std::vector<uint32_t> q4lp_extra_allow;\n"
                 "            qwen4::strata_bridge::RequestTelemetry q4lp_tel;\n"
                 "            if (!req_lang_profile.empty()) {\n"
-                "                if (geni || req_prefill_only || req_bias_present || req_logprobs >= 0 || o.batch || use_df2 ||\n"
+                "                if (geni || req_prefill_only || req_bias_present || req_logprobs >= 0 || o.batch ||\n"
                 "                    (use_mtp && mtp.coupled())) {\n"
                 "                    std::printf(\"ERR lang_profile requires text path without batch/logprobs/logit_bias/coupled-mtp\\n\");\n"
                 "                    continue;\n"
@@ -451,21 +526,12 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "                    if (!V1(A).pl_commit_async(a + 1, err)) return die(err);",
             ),
             (
-                "                if (!ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err) || drive.d.failed) {",
-                "                const bool q4lp_run_ok = [&] {\n"
-                "                    if (!q4lp_active_policy) return ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
-                "                    auto q4lp_w = qwen4::strata_bridge::preview_window(*q4lp_active_policy, q4lp_state, window.data(), T, merged, produced_n, max_new, req_lang_mthr, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, req_lang_margin, &q4lp_tel);\n"
-                "                    qwen4::strata_bridge::WindowScope q4lp_scope(&q4lp_w);\n"
-                "                    return ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
-                "                }();\n"
-                "                if (!q4lp_run_ok || drive.d.failed) {",
-            ),
-            (
                 "                if (!ver.commit(a + 1, err)) {",
                 "                if (q4lp_active_policy) {\n"
                 "                    const int q_first = merged ? a : 0;\n"
                 "                    const int q_cnt = (int) std::min<int64_t>(a - q_first + 1, max_new - produced_n);\n"
                 "                    if (q_cnt > 0 && qwen4::strata_bridge::commit_barrier(*q4lp_active_policy, q4lp_state, outv.data() + q_first, q_cnt, produced_n, max_new, q4lp_partial_pieces, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow) != qwen4::policy::STATUS_OK) {\n"
+                "                        if (adapt_thr.joinable()) adapt_thr.join();\n"
                 "                        std::printf(\"ERR q4lp: commit barrier rejected token before ver.commit\\n\");\n"
                 "                        return 1;\n"
                 "                    }\n"
@@ -781,6 +847,7 @@ void q4lp_read_and_reset_gpu_telemetry(uint64_t* forbid_top1_blocked, uint64_t* 
         return {"terminal/serve/server.py": patched_srv}
 
     out = {rel: prefix + _sub1((strata_root / rel).read_text(encoding="utf-8"), pairs, rel) for rel, (prefix, pairs) in specs.items()}
+    out["engine/src/program/generate.cpp"] = _patch_generate_ver_run(out["engine/src/program/generate.cpp"])
     scu = out["engine/src/kernels/cuda/sampler.cu"]
     ns_end = "}  // namespace strata::kernels"
     if scu.count(ns_end) != 1:

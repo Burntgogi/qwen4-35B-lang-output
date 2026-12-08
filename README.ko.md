@@ -2,7 +2,7 @@
 
 <h1 align="center">qwen4-35B-lang-output<br>Strata용 Qwen4 제로-오버헤드 다국어 출력 정책</h1>
 
-<p align="center">Strata 0.1.75.1에서 모델 가중치를 건드리지 않고 한국어·영어·러시아어·독일어·폴란드어 등 15개 언어의 이질 스크립트(한자·키릴 등) 누출을 0%로 차단하는 UTF-8 바이트 DFA + L2 GPU 비트셋 + Theorem 4 Greedy Fast-Path + Margin-Aware MTHR 애드온.</p>
+<p align="center">Strata 0.1.75.1~0.1.77(MTP·Qwen4 DFlash2)에서 모델 가중치를 건드리지 않고 한국어·영어·러시아어·독일어·폴란드어 등 15개 언어의 이질 스크립트(한자·키릴 등) 누출을 0%로 차단하는 UTF-8 바이트 DFA + L2 GPU 비트셋 + Theorem 4 Greedy Fast-Path + Margin-Aware MTHR 애드온.</p>
 
 <p align="center">
   <a href="https://burntgogi.github.io/qwen4-35B-lang-output/index.ko.html"><img src="docs/assets/infographic-ko.png" width="100%" alt="qwen4-35B-lang-output 작동 구조, Theorem 4 Fast-Path, Margin-Aware MTHR, 실서버 벤치마크 1장 인포그래픽"></a>
@@ -26,7 +26,7 @@
   <a href="docs/security-audit.ko.md">보안·개인정보 감사</a>
 </p>
 
-> [Burntgogi/qwen38-fn-ko-output](https://github.com/Burntgogi/qwen38-fn-ko-output)의 Qwen4 다국어 후속 프로젝트입니다. **Strata 0.1.75.1**(`q4_lite`, `--pipeline-windows 2`, `--layer-split`, MTP 추측 디코딩)과 **15개 언어 프로파일**을 대상으로 독립 저장소로 구성했습니다.
+> [Burntgogi/qwen38-fn-ko-output](https://github.com/Burntgogi/qwen38-fn-ko-output)의 Qwen4 다국어 후속 프로젝트입니다. **Strata 0.1.75.1 ~ 0.1.77 (`v0.2.29`)**(`q4_lite`, `--pipeline-windows 2`, `--layer-split`, MTP 및 Qwen4 DFlash2 추측 디코딩)과 **15개 언어 프로파일**을 대상으로 독립 저장소로 구성했습니다.
 
 ---
 
@@ -45,7 +45,7 @@ flowchart LR
     A["HTTP 요청<br/>OpenAI / Responses / Anthropic"] --> B["Service.prepare()<br/>언어 라우팅 &amp; lang_allow 생성"]
     B --> C{"정책 활성?"}
     C -- "아니오 (off / abstain)" --> Z["기존 Strata 원본 경로<br/>0% 변경"]
-    C -- "예" --> D["디코딩 윈도우 (T = 1..5)<br/>--spec &amp; --pipeline-windows 2"]
+    C -- "예" --> D["디코딩 윈도우 (T = 1..6, --spec 6 기준 / 최대 16)<br/>MTP / DFlash2 &amp; --pipeline-windows 2"]
     D --> E{"Theorem 4 Fast-Path?<br/>Greedy &amp; 전 행 argmax 유효"}
     E -- "예 (Greedy ~99.8%)" --> G["248K 로짓 전개 및<br/>GPU 커널 3개 전체 생략 (~0 us)"]
     E -- "아니오 (샘플링 또는 누출 스파이크)" --> F["GPU L2 비트셋 마스킹<br/>+ Margin-Aware MTHR<br/>+ 센티넬 가드 (-1/-2)"]
@@ -78,7 +78,7 @@ flowchart LR
 
 - **동일 스크립트 간 전환**: 서로 다른 문자 체계 간 누출(예: `ko`/`en`/`ru` 속 한자)은 GPU에서 수학적 0%로 차단하지만, 같은 라틴 문자를 쓰는 언어 간 전환(`en`↔`de`/`fr`)이나 간체·번체 공통 한자는 문자표만으로 구분할 수 없어 프롬프트 지시와 [serving.py](qwen4_lang_policy/serving.py) 드리프트 감지기로 보완합니다.
 - **우회(Pass-through) 경로**: `response_format` 구조화 출력, `logprobs`, 이미지 입력, 다국어 병렬 표 요청은 `auto` 모드에서 자동으로 비적용(`X-Strata-Lang-Policy: off/...`)되며, `mode: "strict"` 강제 시 HTTP 400을 반환합니다.
-- **검증 대상 버전**: **Strata 0.1.75.1**(`e654c31512de7dce66cd767c210ffb28d8e26fb9`, `STRATA_GEOMETRY=q4_lite`, CUDA `sm_86`) 기준으로 검증했습니다.
+- **검증 대상 버전**: **Strata 0.1.75.1**(`e654c31512de7dce66cd767c210ffb28d8e26fb9`, MTP) 및 **Strata 0.1.77 / `v0.2.29`**(`3f72fa282`, MTP·Qwen4 DFlash2 `--draft dflash2 --draft-tap block-input --spec 6`, `STRATA_GEOMETRY=q4_lite`, CUDA `sm_86`) 기준으로 검증했습니다.
 
 ## 실서버 검증 결과
 
@@ -97,8 +97,9 @@ flowchart LR
 - **Tool Calling (`get_weather`)**: `OFF`/`AUTO` 모두 정상 호출 (`extra_allow=4`: `<think>`, `</think>`, `<tool_call>`, `</tool_call>`).
 - **인용 외국어 보존 (`'累计'`, `'事项'`)**: 두 인용어 보존 + 미인용 한자 `0자`, GPU 텔레메트리에서 미인용 한자 1순위 `4회` 차단 및 MTHR `4회` 발동 확인.
 - **강제 중국어 프롬프트 압박 (`strict`/`ko`)**: 한자 `0자`, GPU 1순위 차단 `2회` + MTHR `2회` 발동 확인.
-- **자동 테스트 (`v0.2.1`)**: `pytest` **58 / 58 통과** (1,114,112 전 유니코드 코드포인트 전수 증명, C++20 커밋 배리어 하네스, Hypothesis 속성 테스트, Strata 5파일 패처 AST 검증, 커뮤니티 보고 회귀 4종, 에이전트·하네스 Script Lattice 및 텔레메트리 회귀 14종).
+- **자동 테스트 (`v0.2.2`)**: 오프라인 `pytest` **66 통과, 5 스킵**(스킵 5건은 선택적 로컬 Qwen4 토크나이저·Strata 소스 캐시 필요; 1,114,112 전 유니코드 코드포인트 전수 증명, C++20 커밋 배리어 하네스, Hypothesis 속성 테스트, Strata `0.1.75.1`/`0.1.77` 이중 앵커·디코드 루프 초과 `ver.run` 차단·`adapt_thr` 안전 조인·DFlash2 OOM 재시도 `WindowScope` 회귀 테스트, 커뮤니티 보고 회귀 4종, 에이전트·하네스 Script Lattice 및 텔레메트리 회귀 14종).
 - **실사용 에이전트 텔레메트리 (`v0.2.1`)**: 실서버 2대 툴콜 트래픽 223건(`tools=True` 99.1%, 한국어 후속 영어 툴 턴 74.4%)에서 `en` 오추론 **0건**, 스트림 가드 위반 **0건** 확인.
+- **Qwen4 DFlash2 실서버 검증 (`v0.2.2`, Strata `0.1.77`)**: Dual RTX 3090(`UD-Q8_K_XL` + BF16 PLE, `512K` 컨텍스트, `--kv int8`, `--draft dflash2 --draft-tap block-input --spec 6`, RAM 스필 `0.00 GiB`)에서 한국어 디코드 **223.1 tok/s**, 15K 프리필 **8,486 tok/s**, 정상 한국어 `rows=213` / `fast_greedy=213` / `cjk_chars=0`, 강제 한자 유도 프롬프트에서 `cjk_chars=0` (`gpu_masked=1`, `forbid_top1_blocked=1`, `mthr_triggered=1`) 실측 검증 완료. RTX 3070 Ti + RTX 3070(`UD-Q6_K_XL`, Strata `0.1.77`) 배포 및 검증 완료.
 
 ### 커뮤니티 보고 누출 사례 검증 (2026-11 ~ 2026-12)
 
@@ -121,7 +122,7 @@ flowchart LR
 ```bash
 STRATA=/path/to/Strata
 PACK=/path/to/qwen4-pack
-RUNTIME="$HOME/.local/share/qwen4-35B-lang-output/v0.2.1"
+RUNTIME="$HOME/.local/share/qwen4-35B-lang-output/v0.2.2"
 
 python3 release.py prepare \
   --strata "$STRATA" \
@@ -191,7 +192,7 @@ python3 release.py disable --runtime "$RUNTIME"
 
 ## 참고 및 원 출처
 
-- **업스트림 추론 엔진**: [Niko1221/Strata](https://github.com/Niko1221/Strata) (`0.1.75.1`, 커밋 `e654c31512de7dce66cd767c210ffb28d8e26fb9`, MIT License) — 패치 대상 엔진 및 파생 앵커 원 출처.
+- **업스트림 추론 엔진**: [Niko1221/Strata](https://github.com/Niko1221/Strata) (`0.1.75.1` 커밋 `e654c31512de7dce66cd767c210ffb28d8e26fb9` ~ `0.1.77` / `v0.2.29` 커밋 `3f72fa282`, MIT License) — 패치 대상 엔진 및 파생 앵커 원 출처.
 - **선행 아키텍처 참고**: [Burntgogi/qwen38-fn-ko-output](https://github.com/Burntgogi/qwen38-fn-ko-output) — Qwen 3.8 Flash Next 한국어 출력 정책 선행 저장소 및 문서 구조 참고.
 - **대상 모델 및 평가 양자화**: [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) (248,320 바이트 BPE 어휘) 및 [unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) (실서버 벤치마크에 사용한 `UD-Q8_K_XL`, `UD-Q6_K_XL`).
 - **유니코드 문자 데이터베이스**: [Unicode Character Database (UCD) 17.0.0](https://www.unicode.org/Public/17.0.0/ucd/) ([Unicode License v3](https://www.unicode.org/license.txt)).
