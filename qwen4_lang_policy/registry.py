@@ -577,7 +577,7 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
             ),
             (
                 '        return keys + StrataEngine.projection_key(sampling) + bias_api.engine_key(sampling.get("logit_bias"))',
-                '        if sampling.get("_strata_lang_profile"):\n'
+                '        if sampling.get("_strata_lang_profile") and not sampling.get("strata_img_keys") and not sampling.get("strata_hy4_images"):\n'
                 '            keys += f" lang_profile={sampling[\'_strata_lang_profile\']}"\n'
                 '            mthr = sampling.get("_strata_lang_mthr")\n'
                 '            if isinstance(mthr, (int, float)) and mthr > 0:\n'

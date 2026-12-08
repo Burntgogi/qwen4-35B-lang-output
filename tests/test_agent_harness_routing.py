@@ -312,3 +312,57 @@ def test_server_patch_preserves_kv_prefix_cache_in_auto_mode():
     assert "STRATA_DEFAULT_PROFILE" in patched
     assert "STRATA_Q4LP_INJECT_DIRECTIVE" in patched
     assert "_qplan.use_mthr" in patched
+    assert 'not sampling.get("strata_img_keys") and not sampling.get("strata_hy4_images")' in patched
+
+
+def test_multimodal_prior_turn_or_harness_context_abstains_for_geni():
+    # Case A: DSH-style harness appends a text-only user context message after the image turn.
+    msgs_harness = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "input_image", "image_url": "data:image/png;base64,AAAA"},
+                {"type": "input_text", "text": "이 이미지의 색상을 한국어로 알려줘."},
+            ],
+        },
+        {"role": "user", "content": "Current working directory: /workspace/app"},
+    ]
+    plan_a = resolve_language_plan(
+        {}, msgs_harness, operator_enabled=True, engine_certified=True,
+        tools_present=True, default_profile="ko-open",
+    )
+    assert plan_a.profile is None
+    assert plan_a.reason == "non-text-input"
+    assert plan_a.header_value == "off/non-text"
+
+    # Case B: Follow-up text turn in a conversation whose earlier turn carried an image.
+    msgs_followup = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+                {"type": "text", "text": "이 스크린샷 확인해줘"},
+            ],
+        },
+        {"role": "assistant", "content": "확인했습니다."},
+        {"role": "user", "content": "버튼 색깔만 다시 정리해줘"},
+    ]
+    plan_b = resolve_language_plan(
+        {}, msgs_followup, operator_enabled=True, engine_certified=True,
+        tools_present=True, default_profile="ko-open",
+    )
+    assert plan_b.profile is None
+    assert plan_b.reason == "non-text-input"
+    assert plan_b.header_value == "off/non-text"
+
+    # Case C: strict/sealed mode must still fail-closed when any turn carries media.
+    try:
+        resolve_language_plan(
+            {"language_policy": {"mode": "strict", "target": "ko"}},
+            msgs_harness,
+            operator_enabled=True,
+            engine_certified=True,
+        )
+        raise AssertionError("expected ValueError for strict mode with prior media")
+    except ValueError as exc:
+        assert "non-text" in str(exc)

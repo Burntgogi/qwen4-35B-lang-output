@@ -97,7 +97,7 @@ Measured with the repeatable outside-judge harness ([benchmarks/live_audit.py](b
 - **Tool Calling (`tools=[get_weather]`)**: `PASS` under both `OFF` and `AUTO` (`extra_allow=4`: `<think>`, `</think>`, `<tool_call>`, `</tool_call>`).
 - **Quoted Foreign Literals (`'累计'`, `'事项'`)**: `PASS` — both quoted words preserved, `0` unquoted Han chars; live GPU telemetry recorded `4` unquoted Han top-1 blocks and `4` MTHR rescues (`fast_greedy=222/230`).
 - **Forced Chinese-Context Pressure (`language_policy={"mode":"strict","target":"ko"}`)**: `PASS` — `0` Han chars, `2` GPU top-1 blocks + `2` MTHR triggers.
-- **Unit & Invariant Suite (`v0.2.2`)**: `66 passed, 5 skipped` in offline `pytest` (the 5 skipped tests require optional local Qwen4 tokenizer / Strata checkout cache; covers exhaustive 1,114,112-codepoint UCD 17.0 proof, C++20 commit-barrier harness, Hypothesis property tests, Strata `0.1.75.1`/`0.1.77` dual-anchor, extra decode-call fail-closed guard, `adapt_thr` cleanup, DFlash2 OOM-retry `WindowScope` regression tests, 4 community-reported regression tests, and 14 agent/harness Script Lattice & privacy-safe telemetry tests).
+- **Unit & Invariant Suite (`v0.2.3`)**: `67 passed, 5 skipped` in offline `pytest` (the 5 skipped tests require optional local Qwen4 tokenizer / Strata checkout cache; covers exhaustive 1,114,112-codepoint UCD 17.0 proof, C++20 commit-barrier harness, Hypothesis property tests, Strata `0.1.75.1`/`0.1.77` dual-anchor, extra decode-call fail-closed guard, `adapt_thr` cleanup, DFlash2 OOM-retry `WindowScope` regression tests, conversation-wide multimodal `GENI` abstain & `strata_img_keys` guard tests, 4 community-reported regression tests, and 15 agent/harness Script Lattice & privacy-safe telemetry tests).
 - **Live Agent-Harness Telemetry (`v0.2.1`)**: Verified across 223 live tool-calling agent requests (`99.1%` tools active, `74.4%` English tool follow-up turns after Korean prompts) on both servers with **0** unintended `en` downgrades and **0** stream-guard violations.
 - **Live Qwen4 DFlash2 Verification (`v0.2.2`, Strata `0.1.77`)**: Verified on Dual RTX 3090 (`UD-Q8_K_XL` + BF16 PLE, `512K` context, `--kv int8`, `--draft dflash2 --draft-tap block-input --spec 6`, `0.00 GiB` expert RAM spill): **223.1 tok/s** Korean decode, **8,486 tok/s** 15K prefill, `X-Strata-Lang-Policy: strict;profile=ko`, `rows=213` / `fast_greedy=213` / `cjk_chars=0` on normal Korean, and `cjk_chars=0` (`gpu_masked=1`, `forbid_top1_blocked=1`, `mthr_triggered=1`) under adversarial Han-forcing prompts. Also deployed and live-verified on RTX 3070 Ti + RTX 3070 (`UD-Q6_K_XL`, Strata `0.1.77`).
 
@@ -122,7 +122,7 @@ Reproduced real Qwen4-35B-A3B leakage reports from HuggingFace Discussions ([`#4
 ```bash
 STRATA=/path/to/Strata
 PACK=/path/to/qwen4-pack
-RUNTIME="$HOME/.local/share/qwen4-35B-lang-output/v0.2.2"
+RUNTIME="$HOME/.local/share/qwen4-35B-lang-output/v0.2.3"
 
 python3 release.py prepare \
   --strata "$STRATA" \

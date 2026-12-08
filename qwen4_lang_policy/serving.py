@@ -344,10 +344,16 @@ def resolve_language_plan(req: dict, messages: list[dict], *, operator_enabled: 
         if mode in ("strict", "sealed") or require_protected: raise ValueError("logprobs unsupported on protected path")
         return RequestPolicyPlan("off", None, None, (), None, True, "logprobs", "off/logprobs")
 
-    # Check current user turn for true non-text media (skip tool_result parts!)
+    # Check ALL messages for non-text media (Strata routes through GENI whenever any turn carries an image)
     user_msgs = [m for m in messages if m.get("role") == "user"]
     cur_text = _content_text(user_msgs[-1].get("content")) if user_msgs else ""
-    if cur_text is None:
+    any_media = any(
+        isinstance(p, dict) and p.get("type") in _MEDIA_PART_TYPES
+        for m in messages
+        if isinstance(m.get("content"), list)
+        for p in m["content"]
+    )
+    if cur_text is None or any_media:
         if mode in ("strict", "sealed") or require_protected: raise ValueError("non-text input unsupported on protected path")
         return RequestPolicyPlan("off", None, None, (), None, True, "non-text-input", "off/non-text")
 

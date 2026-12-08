@@ -97,7 +97,7 @@ flowchart LR
 - **Tool Calling (`get_weather`)**: `OFF`/`AUTO` 모두 정상 호출 (`extra_allow=4`: `<think>`, `</think>`, `<tool_call>`, `</tool_call>`).
 - **인용 외국어 보존 (`'累计'`, `'事项'`)**: 두 인용어 보존 + 미인용 한자 `0자`, GPU 텔레메트리에서 미인용 한자 1순위 `4회` 차단 및 MTHR `4회` 발동 확인.
 - **강제 중국어 프롬프트 압박 (`strict`/`ko`)**: 한자 `0자`, GPU 1순위 차단 `2회` + MTHR `2회` 발동 확인.
-- **자동 테스트 (`v0.2.2`)**: 오프라인 `pytest` **66 통과, 5 스킵**(스킵 5건은 선택적 로컬 Qwen4 토크나이저·Strata 소스 캐시 필요; 1,114,112 전 유니코드 코드포인트 전수 증명, C++20 커밋 배리어 하네스, Hypothesis 속성 테스트, Strata `0.1.75.1`/`0.1.77` 이중 앵커·디코드 루프 초과 `ver.run` 차단·`adapt_thr` 안전 조인·DFlash2 OOM 재시도 `WindowScope` 회귀 테스트, 커뮤니티 보고 회귀 4종, 에이전트·하네스 Script Lattice 및 텔레메트리 회귀 14종).
+- **자동 테스트 (`v0.2.3`)**: 오프라인 `pytest` **67 통과, 5 스킵**(스킵 5건은 선택적 로컬 Qwen4 토크나이저·Strata 소스 캐시 필요; 1,114,112 전 유니코드 코드포인트 전수 증명, C++20 커밋 배리어 하네스, Hypothesis 속성 테스트, Strata `0.1.75.1`/`0.1.77` 이중 앵커·디코드 루프 초과 `ver.run` 차단·`adapt_thr` 안전 조인·DFlash2 OOM 재시도 `WindowScope` 회귀 테스트, 대화 전체 멀티모달 `GENI` abstain 및 `strata_img_keys` 이중 방어 회귀 테스트, 커뮤니티 보고 회귀 4종, 에이전트·하네스 Script Lattice 및 텔레메트리 회귀 15종).
 - **실사용 에이전트 텔레메트리 (`v0.2.1`)**: 실서버 2대 툴콜 트래픽 223건(`tools=True` 99.1%, 한국어 후속 영어 툴 턴 74.4%)에서 `en` 오추론 **0건**, 스트림 가드 위반 **0건** 확인.
 - **Qwen4 DFlash2 실서버 검증 (`v0.2.2`, Strata `0.1.77`)**: Dual RTX 3090(`UD-Q8_K_XL` + BF16 PLE, `512K` 컨텍스트, `--kv int8`, `--draft dflash2 --draft-tap block-input --spec 6`, RAM 스필 `0.00 GiB`)에서 한국어 디코드 **223.1 tok/s**, 15K 프리필 **8,486 tok/s**, 정상 한국어 `rows=213` / `fast_greedy=213` / `cjk_chars=0`, 강제 한자 유도 프롬프트에서 `cjk_chars=0` (`gpu_masked=1`, `forbid_top1_blocked=1`, `mthr_triggered=1`) 실측 검증 완료. RTX 3070 Ti + RTX 3070(`UD-Q6_K_XL`, Strata `0.1.77`) 배포 및 검증 완료.
 
@@ -122,7 +122,7 @@ flowchart LR
 ```bash
 STRATA=/path/to/Strata
 PACK=/path/to/qwen4-pack
-RUNTIME="$HOME/.local/share/qwen4-35B-lang-output/v0.2.2"
+RUNTIME="$HOME/.local/share/qwen4-35B-lang-output/v0.2.3"
 
 python3 release.py prepare \
   --strata "$STRATA" \
