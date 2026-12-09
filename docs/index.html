@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Interactive architecture, MTHR simulator, live MTP and DFlash2 benchmarks, and setup guide for qwen4-35B-lang-output v0.2.4 on Strata 0.1.75.1-0.1.77.">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6N2ZFCVcVuHl1nbinyqTyykrxrJc5j7LaXraLZnUKlM='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>qwen4-35B-lang-output v0.2.4 · Multilingual Output Policy for Qwen4 on Strata</title>
+<meta name="description" content="Interactive architecture, MTHR simulator, live MTP and DFlash2 benchmarks, and setup guide for qwen4-35B-lang-output v0.3.0 on Strata 0.1.75.1-0.1.77.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-UxpmfjK2YzKTEsD9KoC+9vm/tm9KtLYEoRch0le1I7Y='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>qwen4-35B-lang-output v0.3.0 · Multilingual Output Policy for Qwen4 on Strata</title>
 <style>
 :root {
   color-scheme: light;
@@ -152,7 +152,7 @@ footer .frame { display: flex; justify-content: space-between; gap: 12px; flex-w
 <main class="frame">
   <section class="hero">
     <div>
-      <p class="overline mono">STRATA 0.1.75.1–0.1.77 · v0.2.4 · MTP &amp; DFLASH2 · 15 LANGUAGES</p>
+      <p class="overline mono">STRATA 0.1.75.1–0.1.77 · v0.3.0 · CH_TOOL · MTP &amp; DFLASH2 · 16 PROFILES</p>
       <h1>Zero Cross-Script Leaks,<br>Zero Weight Changes</h1>
       <p class="lead">Combines Script Lattice routing, a UTF-8 byte-level DFA, L2-resident GPU bitsets (&lt;124 KiB), Theorem 4 greedy fast-path, and Margin-Aware MTHR to guarantee 0% cross-script leaks on Qwen4-35B-A3B across MTP and DFlash2.</p>
       <div class="cta-row">
@@ -164,7 +164,7 @@ footer .frame { display: flex; justify-content: space-between; gap: 12px; flex-w
       <div class="kpi"><div class="kpi-lbl">Dual 3090 · DFlash2 (0.1.77)</div><div class="kpi-val mono">223.1 tok/s</div><div class="kpi-sub mono">8,486 tok/s 15K prefill · 1,962 GPU blocks</div></div>
       <div class="kpi"><div class="kpi-lbl">Dual 3090 · MTP A/B</div><div class="kpi-val mono">99.1–100.5%</div><div class="kpi-sub mono">Greedy 99.05% (FP 99.8%) · Sampled 100.45%</div></div>
       <div class="kpi"><div class="kpi-lbl">Cross-Script Leaks (AUTO)</div><div class="kpi-val mono">0 / 0</div><div class="kpi-sub">vs up to 10 Han chars in OFF 700-tok runs</div></div>
-      <div class="kpi"><div class="kpi-lbl">Profiles &amp; Tests (UCD 17.0)</div><div class="kpi-val mono">15 · 69/69</div><div class="kpi-sub">&lt;124 KiB table · 0.1.75.1/0.1.77 dual-anchor</div></div>
+      <div class="kpi"><div class="kpi-lbl">Profiles &amp; Tests (UCD 17.0)</div><div class="kpi-val mono">16 · 73/73</div><div class="kpi-sub">CH_TOOL + ko-cjk · 0.1.75.1/0.1.77 dual-anchor</div></div>
     </div>
   </section>
 
@@ -211,7 +211,7 @@ footer .frame { display: flex; justify-content: space-between; gap: 12px; flex-w
   </section>
 
   <section class="block" id="bench">
-    <h2>3. Live Server Benchmarks &amp; 15-Language Matrix</h2>
+    <h2>3. Live Server Benchmarks &amp; 16-Profile Matrix</h2>
     <p class="sec-desc">Measured on live CUDA servers across Strata 0.1.77 DFlash2 and Strata 0.1.75.1 MTP (Q8_K_XL and Q6_K_XL).</p>
     <div class="card">
       <div class="bench-head">
@@ -237,6 +237,7 @@ footer .frame { display: flex; justify-content: space-between; gap: 12px; flex-w
       <p id="b-note" style="margin:12px 0 0;font-size:0.84rem;color:var(--muted);"></p>
       <div class="lang-pills">
         <span class="lpill">ko (Hang+Latn)</span>
+        <span class="lpill">ko-cjk (Hang+CJK+Latn)</span>
         <span class="lpill">en (Latn)</span>
         <span class="lpill">ru (Cyrl+Latn)</span>
         <span class="lpill">ja (Hani+Kana+Latn)</span>
@@ -262,12 +263,12 @@ footer .frame { display: flex; justify-content: space-between; gap: 12px; flex-w
       <div>
         <label class="field">Strata Checkout<input id="in-strata" value="/path/to/Strata" autocomplete="off" spellcheck="false"></label>
         <label class="field">Qwen4 Pack<input id="in-pack" value="/path/to/qwen4-pack" autocomplete="off" spellcheck="false"></label>
-        <label class="field">Runtime Dir<input id="in-runtime" value="$HOME/.local/share/qwen4-35B-lang-output/v0.2.4" autocomplete="off" spellcheck="false"></label>
+        <label class="field">Runtime Dir<input id="in-runtime" value="$HOME/.local/share/qwen4-35B-lang-output/v0.3.0" autocomplete="off" spellcheck="false"></label>
         <div class="field-2">
           <label class="field">Port<input id="in-port" value="18086" autocomplete="off"></label>
           <label class="field">CUDA Arch<input id="in-arch" value="86" autocomplete="off"></label>
         </div>
-        <label class="field">Profiles<input id="in-profiles" value="ko,en,ru,ja,zh-Hans,zh-Hant" autocomplete="off" spellcheck="false"></label>
+        <label class="field">Profiles<input id="in-profiles" value="ko,ko-cjk,en,ru,ja,zh-Hans,zh-Hant" autocomplete="off" spellcheck="false"></label>
       </div>
       <div>
         <div class="tabs" role="tablist">
@@ -285,7 +286,7 @@ footer .frame { display: flex; justify-content: space-between; gap: 12px; flex-w
 
 <footer>
   <div class="frame">
-    <span>qwen4-35B-lang-output v0.2.4 · Apache-2.0 (Strata MIT &amp; Unicode License v3 notices included)</span>
+    <span>qwen4-35B-lang-output v0.3.0 · Apache-2.0 (Strata MIT &amp; Unicode License v3 notices included)</span>
     <span><a href="https://github.com/Burntgogi/qwen4-35B-lang-output/blob/main/docs/benchmarks.md">Benchmarks</a> · <a href="https://github.com/Burntgogi/qwen4-35B-lang-output/blob/main/docs/configuration.md">API &amp; Config</a> · <a href="https://github.com/Burntgogi/qwen4-35B-lang-output/blob/main/docs/workflow.md">Flowcharts</a> · <a href="https://github.com/Burntgogi/qwen4-35B-lang-output/blob/main/docs/security-audit.md">Security Audit</a> · <a href="https://github.com/Burntgogi/qwen4-35B-lang-output">GitHub</a></span>
   </div>
 </footer>
@@ -323,10 +324,11 @@ Pass 2: q4lp_mthr_boost_indexed_kernel      (if mf > mv + margin)
 Pass 3: q4lp_sentinel_guard_and_reset_kernel (-1/-2 + telemetry + GPU reset)"
     },
     {
-      title: "Strata 0.1.75.1–0.1.77 Dual-Anchor Barriers + VisibleStreamGuard + JSONL Telemetry",
-      body: "Supports both Strata 0.1.75.1 (MTP) and Strata 0.1.77 (DFlash2 + adapt_thr) with pre-KV commit barriers before ver.commit() / pl_commit_async(). VisibleStreamGuard enforces chunk-invariant UTF-8 and literal quotas (max 32/literal), while optional STRATA_LANG_TELEMETRY_LOG records privacy-safe metadata with zero prompt text.",
+      title: "Strata 0.1.75.1–0.1.77 Dual-Anchor Barriers + CH_TOOL + VisibleStreamGuard",
+      body: "Supports both Strata 0.1.75.1 (MTP) and Strata 0.1.77 (DFlash2 + adapt_thr) with pre-KV commit barriers and Phase 2 CH_TOOL channel separation (unmasked foreign-script tool arguments inside <tool_call>...</tool_call>, strict mask restored immediately after close). VisibleStreamGuard enforces typed visible holdback and chunk-invariant UTF-8, while optional STRATA_LANG_TELEMETRY_LOG records privacy-safe metadata with zero prompt text.",
       code: "strata serve: q4lp profile=ko rows=230 fast_greedy=222 gpu_masked=8
-  forbid_top1_blocked=4 mthr_triggered=4 extra_allow=8 mthr=2.00 margin=0.50"
+  forbid_top1_blocked=4 mthr_triggered=4 extra_allow=2 mthr=2.00 margin=0.50
+  tool_rows=129 tool_ch=1"
     }
   ];
   const BENCH = {
@@ -481,10 +483,10 @@ Pass 3: q4lp_sentinel_guard_and_reset_kernel (-1/-2 + telemetry + GPU reset)"
   function renderCmd() {
     const strata = document.getElementById('in-strata').value.trim() || '/path/to/Strata';
     const pack = document.getElementById('in-pack').value.trim() || '/path/to/qwen4-pack';
-    const rt = document.getElementById('in-runtime').value.trim() || '$HOME/.local/share/qwen4-35B-lang-output/v0.2.4';
+    const rt = document.getElementById('in-runtime').value.trim() || '$HOME/.local/share/qwen4-35B-lang-output/v0.3.0';
     const port = (document.getElementById('in-port').value.trim() || '18086').replace(/[^0-9]/g, '') || '18086';
     const arch = (document.getElementById('in-arch').value.trim() || '86').replace(/[^0-9a-zA-Z_-]/g, '') || '86';
-    const profs = (document.getElementById('in-profiles').value.trim() || 'ko,en,ru,ja,zh-Hans,zh-Hant').replace(/[^0-9a-zA-Z,_-]/g, '');
+    const profs = (document.getElementById('in-profiles').value.trim() || 'ko,ko-cjk,en,ru,ja,zh-Hans,zh-Hant').replace(/[^0-9a-zA-Z,_-]/g, '');
 
     let txt = '';
     if (curTab === 'prepare') {

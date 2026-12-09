@@ -1,4 +1,4 @@
-# Configuration, Request API & Telemetry (`v0.2.4`)
+# Configuration, Request API & Telemetry (`v0.3.0`)
 
 ## 1. Environment Variables
 
@@ -26,16 +26,17 @@ Pass an optional `language_policy` object in `/v1/chat/completions`, `/v1/respon
 ```
 
 - **`mode`**: `"auto"` (default), `"strict"`, `"sealed"`, `"off"`.
-- **`target`**: Any of the 15 supported profile IDs (`ko`, `en`, `de`, `fr`, `es`, `pl`, `vi`, `sr-Latn`, `ru`, `uk`, `sr-Cyrl`, `ru-strict-script`, `ja`, `zh-Hans`, `zh-Hant`).
-- **`preserve`**: Up to 32 exact foreign literals (≤64 chars each) allowed verbatim while blocking all other forbidden characters.
+- **`target`**: Any of the 16 supported profile IDs (`ko`, `ko-cjk`, `en`, `de`, `fr`, `es`, `pl`, `vi`, `sr-Latn`, `ru`, `uk`, `sr-Cyrl`, `ru-strict-script`, `ja`, `zh-Hans`, `zh-Hant`).
+- **`preserve`**: Explicit out-of-profile foreign literals allowed verbatim (in-profile literals need no extra mask tokens). In `auto` mode, heuristic quote extraction is restricted to implicit non-structured requests and bound preserve phrasing.
 - **`allow_structured`**: Explicit opt-in (`true`) for Strata's `prompt_and_validate` JSON structured output (`json_object` / `json_schema`). Requires an explicit `target` whose script allows ASCII JSON syntax (e.g., `ko`, `en`; `ru-strict-script` remains fail-closed).
-- **Response header**: `X-Strata-Lang-Policy: strict;profile=ko` (or `strict;profile=ko;tier=open`, `off`, `off/abstain`, `off/non-text`, `off/structured-output`, `off/multilingual`).
+- **Response header**: `X-Strata-Lang-Policy: strict;profile=ko` (or `strict;profile=ko;tier=open`, `strict;profile=ko-cjk;tier=open`, `off`, `off/abstain`, `off/non-text`, `off/structured-output`, `off/multilingual`).
 
-## 3. Routing Behavior (`Script Lattice / Invariant U`)
+## 3. Routing & Channel Behavior (`Script Lattice / Invariant U` + `CH_TOOL`)
 
 - Pure-function scan over all human turns in `messages` (skips `tool_result` / `function_call_output` parts and strips agent/IDE XML wrappers in linear time).
 - Never infers a Latin-only `en` mask when `tools` or harness wrappers are present.
-- Scopes incompatible non-Latin script checks (`off/multilingual`) to the most recent 2 non-Latin human turns.
+- Scopes incompatible non-Latin script checks to the most recent 2 non-Latin human turns; when `ko-cjk.q4lp` is present, Hangul + Kana/Han i18n sessions degrade safely to `strict;profile=ko-cjk;tier=open` (blocking Arabic/Cyrillic) instead of `off/multilingual`.
+- **Phase 2 `CH_TOOL` channel separation**: On tool-enabled requests, `server.py` sends `lang_tool=<open>,<close>` to the Strata C++/CUDA engine. Inside `<tool_call>…</tool_call>`, all scripts pass through unmasked (blocking premature EOS and enforcing closing tag on final budget) while visible text immediately after `</tool_call>` resumes strict profile masking on the first token.
 - Abstains (`off/non-text`) whenever any turn in the conversation contains media (`input_image`, `image_url`, etc.) to stay compatible with Strata's multimodal `GENI` path.
 - Leaves `messages[0]` untouched in `auto` mode so long KV prefix caches stay warm.
 
