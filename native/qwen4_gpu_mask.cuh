@@ -199,8 +199,10 @@ __global__ void q4lp_sentinel_guard_kernel(
 
 // Zero-PCIe L2-resident indexed slot selector (64 bytes passed by value in constant parameter space).
 // slot in [0..3] -> L2-resident d_root_masks[slot]; slot >= 4 -> d_scratch_masks[slot - 4].
+// no_mthr_mask bit `row` == 1 -> suppress MTHR boost & telemetry on CH_TOOL pass-through rows.
 struct Q4lpRowSlots {
     int slot[16];
+    uint16_t no_mthr_mask;
 };
 
 __global__ void q4lp_mask_and_stats_indexed_kernel(
@@ -336,7 +338,7 @@ __global__ void q4lp_mthr_boost_indexed_kernel(
     float mthr_margin)
 {
     const int row = blockIdx.y;
-    if (mthr_delta <= 0.0f) return;
+    if (mthr_delta <= 0.0f || ((slots.no_mthr_mask >> row) & 1u)) return;
     const float mv = ordered_int_to_float(row_max_valid_ord[row]);
     const float mf = ordered_int_to_float(row_max_forbid_ord[row]);
     // Margin-Aware MTHR: only fire when forbidden token decisively beats top valid token by > mthr_margin!
@@ -373,13 +375,14 @@ __global__ void q4lp_sentinel_guard_and_reset_kernel(
     int* __restrict__ row_max_forbid_ord,
     float mthr_delta,
     float mthr_margin,
-    unsigned long long* __restrict__ telemetry)
+    unsigned long long* __restrict__ telemetry,
+    uint16_t no_mthr_mask = 0u)
 {
     const int row = threadIdx.x;
     if (row < n_rows) {
         if (row_nonfinite[row]) out[row] = -2;
         else if (!row_has_valid[row]) out[row] = -1;
-        if (telemetry) {
+        if (telemetry && !((no_mthr_mask >> row) & 1u)) {
             const float mv = ordered_int_to_float(row_max_valid_ord[row]);
             const float mf = ordered_int_to_float(row_max_forbid_ord[row]);
             if (mf > mv) {

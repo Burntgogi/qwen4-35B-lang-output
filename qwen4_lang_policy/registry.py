@@ -237,7 +237,7 @@ def _patch_generate_ver_run(src: str) -> str:
         new_0177_init = (
             "                auto q4lp_run_ver = [&]() -> bool {\n"
             "                    if (!q4lp_active_policy) return ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
-            "                    auto q4lp_w = qwen4::strata_bridge::preview_window(*q4lp_active_policy, q4lp_state, window.data(), T, merged, produced_n, max_new, req_lang_mthr, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, req_lang_margin, &q4lp_tel);\n"
+            "                    auto q4lp_w = qwen4::strata_bridge::preview_window(*q4lp_active_policy, q4lp_state, q4lp_chan, window.data(), T, merged, produced_n, max_new, req_lang_mthr, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, req_lang_margin, &q4lp_tel, q4lp_tool);\n"
             "                    qwen4::strata_bridge::WindowScope q4lp_scope(&q4lp_w);\n"
             "                    return ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
             "                };\n"
@@ -254,7 +254,7 @@ def _patch_generate_ver_run(src: str) -> str:
         new_01751 = (
             "                const bool q4lp_run_ok = [&] {\n"
             "                    if (!q4lp_active_policy) return ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
-            "                    auto q4lp_w = qwen4::strata_bridge::preview_window(*q4lp_active_policy, q4lp_state, window.data(), T, merged, produced_n, max_new, req_lang_mthr, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, req_lang_margin, &q4lp_tel);\n"
+            "                    auto q4lp_w = qwen4::strata_bridge::preview_window(*q4lp_active_policy, q4lp_state, q4lp_chan, window.data(), T, merged, produced_n, max_new, req_lang_mthr, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, req_lang_margin, &q4lp_tel, q4lp_tool);\n"
             "                    qwen4::strata_bridge::WindowScope q4lp_scope(&q4lp_w);\n"
             "                    return ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
             "                }();\n"
@@ -299,8 +299,8 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "                               uint64_t policy_cache_key, const uint32_t* host_root_masks_u32, int root_count,\n"
                 "                               const uint32_t* host_target_bits_u32, const int* row_slots,\n"
                 "                               const uint32_t* host_custom_masks_u32, int n_custom_rows,\n"
-                "                               float mthr_delta, float mthr_margin, void* stream);\n"
-                "bool q4lp_sentinel_guard_and_reset_gpu(int* out, int n_tokens, float mthr_delta, float mthr_margin, void* stream);\n"
+                "                               float mthr_delta, float mthr_margin, uint16_t no_mthr_mask, void* stream);\n"
+                "bool q4lp_sentinel_guard_and_reset_gpu(int* out, int n_tokens, float mthr_delta, float mthr_margin, uint16_t no_mthr_mask, void* stream);\n"
                 "void q4lp_read_and_reset_gpu_telemetry(uint64_t* forbid_top1_blocked, uint64_t* mthr_triggered);",
             ),
         ]),
@@ -337,7 +337,7 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "        SamplerParams sp = sampling_;\n"
                 "        sp.counter = (uint64_t) pos0;",
                 "    const auto* q4lp_win = qwen4::strata_bridge::active_window;\n"
-                "    if (q4lp_win && (!head_sampling_ || measure || sampling_.logit_bias != nullptr || q4lp_win->states.size() != (size_t) T)) {\n"
+                "    if (q4lp_win && (!head_sampling_ || measure || sampling_.logit_bias != nullptr || T <= 0 || T > 16 || q4lp_win->states.size() != (size_t) T)) {\n"
                 "        err = \"q4lp: unsupported verify::run path\";\n"
                 "        return false;\n"
                 "    }\n"
@@ -346,9 +346,11 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "        qwen4::strata_bridge::greedy_fast_path_all_valid(*q4lp_win, (const volatile int32_t*) h_out_, T);\n"
                 "    if (q4lp_win != nullptr && q4lp_win->telemetry != nullptr) {\n"
                 "        q4lp_win->telemetry->rows += (uint64_t) T;\n"
+                "        for (int qt = 0; qt < T; ++qt) if ((size_t) qt < q4lp_win->chans.size() && q4lp_win->chans[(size_t) qt] == qwen4::strata_bridge::CHAN_TOOL) q4lp_win->telemetry->tool_rows += 1;\n"
                 "        if (q4lp_fast_greedy) q4lp_win->telemetry->fast_greedy_rows += (uint64_t) T;\n"
                 "        else q4lp_win->telemetry->gpu_masked_rows += (uint64_t) T;\n"
                 "    }\n"
+                "    uint16_t q4lp_no_mthr_mask = 0u;\n"
                 "    if (head_sampling_ && (sampled || hist_d_ != nullptr || sampling_.logit_bias != nullptr || (q4lp_win != nullptr && !q4lp_fast_greedy))) {\n"
                 "        ensure_full_logits(T, false);\n"
                 "        ensure_head_logits(T);\n"
@@ -359,11 +361,11 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "            int q_slots[16] = {};\n"
                 "            std::vector<uint32_t> q_custom;\n"
                 "            int q_ncustom = 0;\n"
-                "            qwen4::strata_bridge::prepare_window_slots(*q4lp_win, q_slots, q_custom, q_ncustom);\n"
+                "            qwen4::strata_bridge::prepare_window_slots(*q4lp_win, q_slots, q_custom, q_ncustom, q4lp_no_mthr_mask);\n"
                 "            const auto& q_roots = qwen4::strata_bridge::get_root_full_masks_u32(*q4lp_win->policy, q4lp_win->extra_allow);\n"
                 "            const int q_w32 = (int) (q4lp_win->policy->bit_words * 2);\n"
                 "            const auto* q_tbits = reinterpret_cast<const uint32_t*>(q4lp_win->policy->target_script_bits.data());\n"
-                "            if (!q4lp_mask_head_logits_gpu(head_logits_, T, (int) n_vocab_, q_w32, q4lp_win->policy_cache_key, q_roots.data(), (int) q4lp_win->policy->dfa.num_roots, q_tbits, q_slots, q_custom.empty() ? nullptr : q_custom.data(), q_ncustom, q4lp_win->mthr_delta, q4lp_win->mthr_margin, cs_)) {\n"
+                "            if (!q4lp_mask_head_logits_gpu(head_logits_, T, (int) n_vocab_, q_w32, q4lp_win->policy_cache_key, q_roots.data(), (int) q4lp_win->policy->dfa.num_roots, q_tbits, q_slots, q_custom.empty() ? nullptr : q_custom.data(), q_ncustom, q4lp_win->mthr_delta, q4lp_win->mthr_margin, q4lp_no_mthr_mask, cs_)) {\n"
                 "                err = \"q4lp: GPU mask launch failed in run()\";\n"
                 "                return false;\n"
                 "            }\n"
@@ -374,7 +376,7 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "        else sample_tokens(head_logits_, T, (int) n_vocab_, hist_d_, hist_len_, sp, m_out_, cs_);",
                 "        if (judged) ++spec_windows;\n"
                 "        else sample_tokens(head_logits_, T, (int) n_vocab_, hist_d_, hist_len_, sp, m_out_, cs_);\n"
-                "        if (q4lp_win != nullptr && !q4lp_sentinel_guard_and_reset_gpu(m_out_, T, q4lp_win->mthr_delta, q4lp_win->mthr_margin, cs_)) {\n"
+                "        if (q4lp_win != nullptr && !q4lp_sentinel_guard_and_reset_gpu(m_out_, T, q4lp_win->mthr_delta, q4lp_win->mthr_margin, q4lp_no_mthr_mask, cs_)) {\n"
                 "            err = \"q4lp: sentinel guard failed in run()\";\n"
                 "            return false;\n"
                 "        }",
@@ -409,7 +411,7 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "    }",
                 "    const auto* q4lp_win = qwen4::strata_bridge::active_window;\n"
                 "    if (q4lp_win != nullptr) {\n"
-                "        if (!head_sampling_ || sampling_.logit_bias != nullptr || q4lp_win->states.size() != (size_t) T) {\n"
+                "        if (!head_sampling_ || sampling_.logit_bias != nullptr || T <= 0 || T > 16 || q4lp_win->states.size() != (size_t) T) {\n"
                 "            err = \"q4lp: unsupported pl_finish sampling path\";\n"
                 "            return false;\n"
                 "        }\n"
@@ -417,6 +419,7 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "            qwen4::strata_bridge::greedy_fast_path_all_valid(*q4lp_win, (const volatile int32_t*) h_out_, T);\n"
                 "        if (q4lp_win->telemetry != nullptr) {\n"
                 "            q4lp_win->telemetry->rows += (uint64_t) T;\n"
+                "            for (int qt = 0; qt < T; ++qt) if ((size_t) qt < q4lp_win->chans.size() && q4lp_win->chans[(size_t) qt] == qwen4::strata_bridge::CHAN_TOOL) q4lp_win->telemetry->tool_rows += 1;\n"
                 "            if (q4lp_fast_greedy) q4lp_win->telemetry->fast_greedy_rows += (uint64_t) T;\n"
                 "            else q4lp_win->telemetry->gpu_masked_rows += (uint64_t) T;\n"
                 "        }\n"
@@ -429,16 +432,17 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "            int q_slots[16] = {};\n"
                 "            std::vector<uint32_t> q_custom;\n"
                 "            int q_ncustom = 0;\n"
-                "            qwen4::strata_bridge::prepare_window_slots(*q4lp_win, q_slots, q_custom, q_ncustom);\n"
+                "            uint16_t q_no_mthr = 0u;\n"
+                "            qwen4::strata_bridge::prepare_window_slots(*q4lp_win, q_slots, q_custom, q_ncustom, q_no_mthr);\n"
                 "            const auto& q_roots = qwen4::strata_bridge::get_root_full_masks_u32(*q4lp_win->policy, q4lp_win->extra_allow);\n"
                 "            const int q_w32 = (int) (q4lp_win->policy->bit_words * 2);\n"
                 "            const auto* q_tbits = reinterpret_cast<const uint32_t*>(q4lp_win->policy->target_script_bits.data());\n"
-                "            if (!q4lp_mask_head_logits_gpu(head_logits_, T, (int) n_vocab_, q_w32, q4lp_win->policy_cache_key, q_roots.data(), (int) q4lp_win->policy->dfa.num_roots, q_tbits, q_slots, q_custom.empty() ? nullptr : q_custom.data(), q_ncustom, q4lp_win->mthr_delta, q4lp_win->mthr_margin, cs_)) {\n"
+                "            if (!q4lp_mask_head_logits_gpu(head_logits_, T, (int) n_vocab_, q_w32, q4lp_win->policy_cache_key, q_roots.data(), (int) q4lp_win->policy->dfa.num_roots, q_tbits, q_slots, q_custom.empty() ? nullptr : q_custom.data(), q_ncustom, q4lp_win->mthr_delta, q4lp_win->mthr_margin, q_no_mthr, cs_)) {\n"
                 "                err = \"q4lp: GPU mask launch failed in pl_finish()\";\n"
                 "                return false;\n"
                 "            }\n"
                 "            sample_tokens(head_logits_, T, (int) n_vocab_, hist_d_, hist_len_, sp, m_out_, cs_);\n"
-                "            if (!q4lp_sentinel_guard_and_reset_gpu(m_out_, T, q4lp_win->mthr_delta, q4lp_win->mthr_margin, cs_) || cudaStreamSynchronize(cs_) != cudaSuccess) {\n"
+                "            if (!q4lp_sentinel_guard_and_reset_gpu(m_out_, T, q4lp_win->mthr_delta, q4lp_win->mthr_margin, q_no_mthr, cs_) || cudaStreamSynchronize(cs_) != cudaSuccess) {\n"
                 "                err = \"q4lp: GPU sample/guard failed in pl_finish()\";\n"
                 "                return false;\n"
                 "            }\n"
@@ -467,6 +471,7 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "            bool req_bias_present = false;\n"
                 "            std::string req_lang_profile;\n"
                 "            std::string req_lang_allow;\n"
+                "            std::string req_lang_tool;\n"
                 "            float req_lang_mthr = 0.0f;\n"
                 "            float req_lang_margin = 0.5f;",
             ),
@@ -474,6 +479,7 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "                    else if (key == \"pen_from\") req_pen_from = std::atoll(tok.c_str() + eq + 1);",
                 "                    else if (key == \"lang_profile\") req_lang_profile = tok.substr(eq + 1);\n"
                 "                    else if (key == \"lang_allow\") req_lang_allow = tok.substr(eq + 1);\n"
+                "                    else if (key == \"lang_tool\") req_lang_tool = tok.substr(eq + 1);\n"
                 "                    else if (key == \"lang_mthr\") req_lang_mthr = fv;\n"
                 "                    else if (key == \"lang_margin\") req_lang_margin = fv;\n"
                 "                    else if (key == \"pen_from\") req_pen_from = std::atoll(tok.c_str() + eq + 1);",
@@ -483,8 +489,10 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "            if (geni && endp != nullptr) {",
                 "            const qwen4::policy::CompiledPolicy* q4lp_active_policy = nullptr;\n"
                 "            uint16_t q4lp_state = 0;\n"
+                "            qwen4::strata_bridge::Channel q4lp_chan = qwen4::strata_bridge::CHAN_VIS;\n"
                 "            int64_t q4lp_partial_pieces = 0;\n"
                 "            std::vector<uint32_t> q4lp_extra_allow;\n"
+                "            qwen4::strata_bridge::ToolTokens q4lp_tool{};\n"
                 "            qwen4::strata_bridge::RequestTelemetry q4lp_tel;\n"
                 "            if (!req_lang_profile.empty()) {\n"
                 "                if (geni || req_prefill_only || req_bias_present || req_logprobs >= 0 || o.batch ||\n"
@@ -500,6 +508,16 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "                }\n"
                 "                if (!req_lang_allow.empty())\n"
                 "                    qwen4::strata_bridge::parse_lang_allow(req_lang_allow, (uint32_t) n_vocab, q4lp_extra_allow);\n"
+                "                if (!req_lang_tool.empty()) {\n"
+                "                    if (!qwen4::strata_bridge::parse_lang_tool(req_lang_tool, (uint32_t) n_vocab, q4lp_tool)) {\n"
+                "                        std::printf(\"ERR lang_tool: invalid open,close token IDs\\n\");\n"
+                "                        continue;\n"
+                "                    }\n"
+                "                    if (!qwen4::strata_bridge::is_extra_allowed(&q4lp_extra_allow, q4lp_tool.open_id)) {\n"
+                "                        q4lp_extra_allow.push_back(q4lp_tool.open_id);\n"
+                "                        std::sort(q4lp_extra_allow.begin(), q4lp_extra_allow.end());\n"
+                "                    }\n"
+                "                }\n"
                 "            }\n"
                 "            std::string emb_path;\n"
                 "            if (geni && endp != nullptr) {",
@@ -508,7 +526,7 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "                            if (!v.pl_finish(outp.data(), err)) return die(err);",
                 "                            {\n"
                 "                                if (q4lp_active_policy) {\n"
-                "                                    auto q4lp_w = qwen4::strata_bridge::preview_window(*q4lp_active_policy, q4lp_state, A.tok, A.T, false, produced_n, max_new, req_lang_mthr, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, req_lang_margin, &q4lp_tel);\n"
+                "                                    auto q4lp_w = qwen4::strata_bridge::preview_window(*q4lp_active_policy, q4lp_state, q4lp_chan, A.tok, A.T, false, produced_n, max_new, req_lang_mthr, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, req_lang_margin, &q4lp_tel, q4lp_tool);\n"
                 "                                    qwen4::strata_bridge::WindowScope q4lp_scope(&q4lp_w);\n"
                 "                                    if (!v.pl_finish(outp.data(), err)) return die(err);\n"
                 "                                } else {\n"
@@ -520,7 +538,7 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "                    if (!V1(A).pl_commit_async(a + 1, err)) return die(err);",
                 "                    if (q4lp_active_policy) {\n"
                 "                        const int q_cnt = (int) std::min<int64_t>(a + 1, max_new - produced_n);\n"
-                "                        if (q_cnt > 0 && qwen4::strata_bridge::commit_barrier(*q4lp_active_policy, q4lp_state, outp.data(), q_cnt, produced_n, max_new, q4lp_partial_pieces, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow) != qwen4::policy::STATUS_OK)\n"
+                "                        if (q_cnt > 0 && qwen4::strata_bridge::commit_barrier(*q4lp_active_policy, q4lp_state, q4lp_chan, outp.data(), q_cnt, produced_n, max_new, q4lp_partial_pieces, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, q4lp_tool) != qwen4::policy::STATUS_OK)\n"
                 "                            return die(\"q4lp: commit barrier rejected token before KV commit\");\n"
                 "                    }\n"
                 "                    if (!V1(A).pl_commit_async(a + 1, err)) return die(err);",
@@ -530,7 +548,7 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "                if (q4lp_active_policy) {\n"
                 "                    const int q_first = merged ? a : 0;\n"
                 "                    const int q_cnt = (int) std::min<int64_t>(a - q_first + 1, max_new - produced_n);\n"
-                "                    if (q_cnt > 0 && qwen4::strata_bridge::commit_barrier(*q4lp_active_policy, q4lp_state, outv.data() + q_first, q_cnt, produced_n, max_new, q4lp_partial_pieces, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow) != qwen4::policy::STATUS_OK) {\n"
+                "                    if (q_cnt > 0 && qwen4::strata_bridge::commit_barrier(*q4lp_active_policy, q4lp_state, q4lp_chan, outv.data() + q_first, q_cnt, produced_n, max_new, q4lp_partial_pieces, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, q4lp_tool) != qwen4::policy::STATUS_OK) {\n"
                 "                        if (adapt_thr.joinable()) adapt_thr.join();\n"
                 "                        std::printf(\"ERR q4lp: commit barrier rejected token before ver.commit\\n\");\n"
                 "                        return 1;\n"
@@ -543,11 +561,12 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "            if (q4lp_active_policy) {\n"
                 "                uint64_t q_forbid_top1 = 0, q_mthr_hits = 0;\n"
                 "                strata::kernels::q4lp_read_and_reset_gpu_telemetry(&q_forbid_top1, &q_mthr_hits);\n"
-                "                std::fprintf(stderr, \"strata serve: q4lp profile=%s rows=%llu fast_greedy=%llu gpu_masked=%llu forbid_top1_blocked=%llu mthr_triggered=%llu extra_allow=%zu mthr=%.2f margin=%.2f\\n\",\n"
+                "                std::fprintf(stderr, \"strata serve: q4lp profile=%s rows=%llu fast_greedy=%llu gpu_masked=%llu forbid_top1_blocked=%llu mthr_triggered=%llu extra_allow=%zu mthr=%.2f margin=%.2f tool_rows=%llu tool_ch=%d\\n\",\n"
                 "                             req_lang_profile.c_str(), (unsigned long long) q4lp_tel.rows,\n"
                 "                             (unsigned long long) q4lp_tel.fast_greedy_rows, (unsigned long long) q4lp_tel.gpu_masked_rows,\n"
                 "                             (unsigned long long) q_forbid_top1, (unsigned long long) q_mthr_hits,\n"
-                "                             q4lp_extra_allow.size(), (double) req_lang_mthr, (double) req_lang_margin);\n"
+                "                             q4lp_extra_allow.size(), (double) req_lang_mthr, (double) req_lang_margin,\n"
+                "                             (unsigned long long) q4lp_tel.tool_rows, q4lp_tool.enabled() ? 1 : 0);\n"
                 "            }\n"
                 "            if (yielded_at >= 0) std::printf(\"YIELDED %d %lld\\n\", yielded_slot, (long long) yielded_at);",
             ),
@@ -597,6 +616,9 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 '            allow = sampling.get("_strata_lang_allow")\n'
                 '            if isinstance(allow, str) and allow:\n'
                 '                keys += f" lang_allow={allow}"\n'
+                '            tool_ch = sampling.get("_strata_lang_tool")\n'
+                '            if isinstance(tool_ch, str) and tool_ch:\n'
+                '                keys += f" lang_tool={tool_ch}"\n'
                 '        return keys + StrataEngine.projection_key(sampling) + bias_api.engine_key(sampling.get("logit_bias"))',
             ),
             (
@@ -625,6 +647,13 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "                        _ctrl_toks.extend((\"<think>\", \"</think>\"))\n"
                 "                    if tools:\n"
                 "                        _ctrl_toks.extend((\"<tool_call>\", \"</tool_call>\"))\n"
+                "                        try:\n"
+                "                            _to = _tok_obj.encode(\"<tool_call>\", parse_special=True)\n"
+                "                            _tc = _tok_obj.encode(\"</tool_call>\", parse_special=True)\n"
+                "                            if len(_to) == 1 and len(_tc) == 1 and int(_to[0]) != int(_tc[0]):\n"
+                "                                req[\"_strata_lang_tool\"] = f\"{int(_to[0])},{int(_tc[0])}\"\n"
+                "                        except Exception:\n"
+                "                            pass\n"
                 "                    for _ct in _ctrl_toks:\n"
                 "                        try:\n"
                 "                            _cids = _tok_obj.encode(_ct, parse_special=True)\n"
@@ -732,7 +761,7 @@ bool q4lp_mask_head_logits_gpu(
     uint64_t policy_cache_key, const uint32_t* host_root_masks_u32, int root_count,
     const uint32_t* host_target_bits_u32, const int* row_slots,
     const uint32_t* host_custom_masks_u32, int n_custom_rows,
-    float mthr_delta, float mthr_margin, void* stream)
+    float mthr_delta, float mthr_margin, uint16_t no_mthr_mask, void* stream)
 {
     if (!head_logits || !policy_cache_key || !host_root_masks_u32 || !row_slots ||
         n_tokens <= 0 || n_tokens > 16 || n_vocab <= 0 || bit_words_u32 <= 0 ||
@@ -808,6 +837,7 @@ bool q4lp_mask_head_logits_gpu(
 
     q4lp_gpu::Q4lpRowSlots slots{};
     for (int t = 0; t < n_tokens; ++t) slots.slot[t] = row_slots[t];
+    slots.no_mthr_mask = no_mthr_mask;
 
     const dim3 grid(61, (unsigned) n_tokens);
     q4lp_gpu::q4lp_mask_and_stats_indexed_kernel<<<grid, 256, 0, cs>>>(
@@ -822,7 +852,7 @@ bool q4lp_mask_head_logits_gpu(
     return true;
 }
 
-bool q4lp_sentinel_guard_and_reset_gpu(int* out, int n_tokens, float mthr_delta, float mthr_margin, void* stream)
+bool q4lp_sentinel_guard_and_reset_gpu(int* out, int n_tokens, float mthr_delta, float mthr_margin, uint16_t no_mthr_mask, void* stream)
 {
     if (!out || n_tokens <= 0 || n_tokens > 16) return false;
     int dev = 0;
@@ -832,7 +862,7 @@ bool q4lp_sentinel_guard_and_reset_gpu(int* out, int n_tokens, float mthr_delta,
     auto cs = (cudaStream_t) stream;
     q4lp_gpu::q4lp_sentinel_guard_and_reset_kernel<<<1, 32, 0, cs>>>(
         out, n_tokens, c.d_stats, c.d_stats + 16, c.d_stats + 32, c.d_stats + 48,
-        mthr_delta, mthr_margin, c.d_telemetry);
+        mthr_delta, mthr_margin, c.d_telemetry, no_mthr_mask);
     if (cudaGetLastError() != cudaSuccess) { c.stats_ready = false; return false; }
     return true;
 }

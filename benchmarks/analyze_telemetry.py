@@ -14,6 +14,7 @@ _ENGINE_RE = re.compile(
     r"fast_greedy=(?P<fast_greedy>\d+)\s+gpu_masked=(?P<gpu_masked>\d+)\s+"
     r"forbid_top1_blocked=(?P<forbid>\d+)\s+mthr_triggered=(?P<mthr_hits>\d+)\s+"
     r"extra_allow=(?P<extra_allow>\d+)\s+mthr=(?P<mthr>[0-9.]+)\s+margin=(?P<margin>[0-9.]+)"
+    r"(?:\s+tool_rows=(?P<tool_rows>\d+))?(?:\s+tool_ch=(?P<tool_ch>\d+))?"
 )
 
 

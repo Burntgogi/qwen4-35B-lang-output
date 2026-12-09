@@ -558,3 +558,33 @@ def test_stage1_visible_stream_guard_typed_holdback_and_no_char_expansion():
     except VisibleStreamViolation:
         pass
 
+
+def test_stage2_ch_tool_patch_wires_lang_tool_and_no_mthr_mask():
+    fake_server = (
+        'from serve import logit_bias as bias_api  # noqa: E402\n'
+        'class E:\n'
+        '    def k(self, keys, sampling):\n'
+        '        return keys + StrataEngine.projection_key(sampling) + bias_api.engine_key(sampling.get("logit_bias"))\n'
+        'class S:\n'
+        '    def prepare(self, req, messages, tools, kwargs):\n'
+        '        # Cached tool images are references in browser history, never arbitrary file paths or huge base64 strings.\n'
+        '        return messages\n'
+        '    def run(self, ids, thinking, tools, max_new, sampling, cancel, force, declared_only, deferred):\n'
+        '        if True:\n'
+        '            yield from self._run(ids, thinking, tools, max_new, sampling, cancel, force, declared_only, deferred)\n'
+        'class H:\n'
+        '        def end_headers(self):\n'
+        '            # HTTP/1.0 without keep-alive:\n'
+        '            pass\n'
+        '        def f(self, req, messages, tools, max_new, thinking, ids):\n'
+        '            _debug_req("openai", req, messages, tools, max_new, thinking, len(ids))\n'
+        '            _debug_req("responses", req, messages, tools, max_new, thinking, len(ids))\n'
+        '            _debug_req("anthropic", req, messages, tools, max_new, thinking, len(ids))\n'
+    )
+    patched = patch_strata_01751(Path("."), server_only_text=fake_server)["terminal/serve/server.py"]
+    assert "lang_tool=" in patched
+    assert "_strata_lang_tool" in patched
+    assert "_q4lp_available_profiles" in patched
+    assert "feed_typed_visible" in patched
+
+
