@@ -77,7 +77,7 @@ All **15 profiles** are defined against pinned **UCD 17.0.0** ([ucd.py](qwen4_la
 ### Honest Scope & Limitations
 
 - **Same-script switches**: Script-level GPU masking guarantees 0% cross-script leaks (e.g., Han in `ko`/`en`/`ru`), but cannot distinguish languages that share the same script (e.g., `en` vs `de`/`fr`, or shared Han characters between `zh-Hans` and `zh-Hant`). Those cases rely on the system directive and [serving.py](qwen4_lang_policy/serving.py) drift detection.
-- **Pass-through paths**: Requests using `response_format` JSON schema / structured output, `logprobs`, multimodal image turns, or explicit multilingual parallel tables automatically abstain in `auto` mode (`X-Strata-Lang-Policy: off/...`) and return HTTP 400 if forced with `mode: "strict"`.
+- **Pass-through paths**: Requests using `response_format` JSON schema / structured output, `logprobs`, multimodal image turns, or explicit multilingual parallel tables automatically abstain in `auto` mode (`X-Strata-Lang-Policy: off/...`) and return HTTP 400 if forced with `mode: "strict"`. On Strata's `prompt_and_validate` JSON path (`json_object` / `json_schema`), callers that need GPU cross-script blocking inside JSON values (e.g., Korean translation pipelines) may explicitly opt in via `language_policy: {"mode": "strict", "target": "ko", "allow_structured": true}` (ASCII JSON keys and Latin text remain allowed under `ko`; `ru-strict-script` remains fail-closed).
 - **Target Strata builds**: Verified against **Strata 0.1.75.1** (`e654c31512de7dce66cd767c210ffb28d8e26fb9`, MTP) and **Strata 0.1.77 / `v0.2.29`** (`3f72fa282`, MTP &amp; Qwen4 DFlash2 `--draft dflash2 --draft-tap block-input --spec 6`, `STRATA_GEOMETRY=q4_lite`, CUDA `sm_86`). Other versions require patch-anchor and live verification.
 
 ## Measured Live Results
@@ -97,7 +97,7 @@ Measured with the repeatable outside-judge harness ([benchmarks/live_audit.py](b
 - **Tool Calling (`tools=[get_weather]`)**: `PASS` under both `OFF` and `AUTO` (`extra_allow=4`: `<think>`, `</think>`, `<tool_call>`, `</tool_call>`).
 - **Quoted Foreign Literals (`'累计'`, `'事项'`)**: `PASS` — both quoted words preserved, `0` unquoted Han chars; live GPU telemetry recorded `4` unquoted Han top-1 blocks and `4` MTHR rescues (`fast_greedy=222/230`).
 - **Forced Chinese-Context Pressure (`language_policy={"mode":"strict","target":"ko"}`)**: `PASS` — `0` Han chars, `2` GPU top-1 blocks + `2` MTHR triggers.
-- **Unit & Invariant Suite (`v0.2.3`)**: `67 passed, 5 skipped` in offline `pytest` (the 5 skipped tests require optional local Qwen4 tokenizer / Strata checkout cache; covers exhaustive 1,114,112-codepoint UCD 17.0 proof, C++20 commit-barrier harness, Hypothesis property tests, Strata `0.1.75.1`/`0.1.77` dual-anchor, extra decode-call fail-closed guard, `adapt_thr` cleanup, DFlash2 OOM-retry `WindowScope` regression tests, conversation-wide multimodal `GENI` abstain & `strata_img_keys` guard tests, 4 community-reported regression tests, and 15 agent/harness Script Lattice & privacy-safe telemetry tests).
+- **Unit & Invariant Suite (`v0.2.4`)**: `69 passed, 5 skipped` in offline `pytest` (adds explicit `allow_structured` JSON opt-in / fail-closed tests and recent-window `multilingual-scripts` recovery tests on top of the `v0.2.3` suite).
 - **Live Agent-Harness Telemetry (`v0.2.1`)**: Verified across 223 live tool-calling agent requests (`99.1%` tools active, `74.4%` English tool follow-up turns after Korean prompts) on both servers with **0** unintended `en` downgrades and **0** stream-guard violations.
 - **Live Qwen4 DFlash2 Verification (`v0.2.2`, Strata `0.1.77`)**: Verified on Dual RTX 3090 (`UD-Q8_K_XL` + BF16 PLE, `512K` context, `--kv int8`, `--draft dflash2 --draft-tap block-input --spec 6`, `0.00 GiB` expert RAM spill): **223.1 tok/s** Korean decode, **8,486 tok/s** 15K prefill, `X-Strata-Lang-Policy: strict;profile=ko`, `rows=213` / `fast_greedy=213` / `cjk_chars=0` on normal Korean, and `cjk_chars=0` (`gpu_masked=1`, `forbid_top1_blocked=1`, `mthr_triggered=1`) under adversarial Han-forcing prompts. Also deployed and live-verified on RTX 3070 Ti + RTX 3070 (`UD-Q6_K_XL`, Strata `0.1.77`).
 
@@ -122,7 +122,7 @@ Reproduced real Qwen4-35B-A3B leakage reports from HuggingFace Discussions ([`#4
 ```bash
 STRATA=/path/to/Strata
 PACK=/path/to/qwen4-pack
-RUNTIME="$HOME/.local/share/qwen4-35B-lang-output/v0.2.3"
+RUNTIME="$HOME/.local/share/qwen4-35B-lang-output/v0.2.4"
 
 python3 release.py prepare \
   --strata "$STRATA" \

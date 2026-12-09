@@ -366,3 +366,71 @@ def test_multimodal_prior_turn_or_harness_context_abstains_for_geni():
         raise AssertionError("expected ValueError for strict mode with prior media")
     except ValueError as exc:
         assert "non-text" in str(exc)
+
+
+def test_allow_structured_opt_in_and_fail_closed_contract():
+    msgs = [{"role": "user", "content": "다음 문단을 JSON 형식으로 한국어 번역해줘."}]
+    # Default auto with json_object still abstains cleanly (zero surprise for arbitrary JSON clients)
+    p_auto = resolve_language_plan(
+        {"response_format": {"type": "json_object"}},
+        msgs,
+        operator_enabled=True,
+        engine_certified=True,
+    )
+    assert p_auto.profile is None
+    assert p_auto.header_value == "off/structured-output"
+
+    # Strict without allow_structured still raises ValueError (existing contract unchanged)
+    try:
+        resolve_language_plan(
+            {"response_format": {"type": "json_object"}, "language_policy": {"mode": "strict", "target": "ko"}},
+            msgs,
+            operator_enabled=True,
+            engine_certified=True,
+        )
+        raise AssertionError("expected ValueError without allow_structured")
+    except ValueError as exc:
+        assert "structured-output" in str(exc)
+
+    # Explicit strict + target=ko + allow_structured=True activates ko (allows Hang+Latn+ASCII JSON syntax, blocks Han/Kana/Cyrl)
+    p_ok = resolve_language_plan(
+        {
+            "response_format": {"type": "json_object"},
+            "language_policy": {"mode": "strict", "target": "ko", "allow_structured": True},
+        },
+        msgs,
+        operator_enabled=True,
+        engine_certified=True,
+    )
+    assert p_ok.profile == "ko"
+    assert p_ok.header_value == "strict;profile=ko"
+
+    # ru-strict-script forbids ASCII Latin JSON keys -> must stay rejected even with allow_structured=True
+    try:
+        resolve_language_plan(
+            {
+                "response_format": {"type": "json_object"},
+                "language_policy": {"mode": "strict", "target": "ru-strict-script", "allow_structured": True},
+            },
+            msgs,
+            operator_enabled=True,
+            engine_certified=True,
+        )
+        raise AssertionError("expected ValueError for ru-strict-script with allow_structured")
+    except ValueError as exc:
+        assert "structured-output" in str(exc)
+
+
+def test_stale_old_han_turn_does_not_permanently_disable_korean_session():
+    messages = [
+        {"role": "user", "content": "累计事项"},
+        {"role": "assistant", "content": "확인했습니다."},
+        {"role": "user", "content": "이제부터 한국어로 로그 분석해줘."},
+        {"role": "assistant", "content": "분석했습니다."},
+        {"role": "user", "content": "다음 파일도 한국어로 점검해줘."},
+    ]
+    plan = resolve_language_plan(
+        {}, messages, operator_enabled=True, engine_certified=True, tools_present=True,
+    )
+    assert plan.profile == "ko"
+    assert plan.reason == "inferred-user-hangul"

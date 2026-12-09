@@ -310,11 +310,13 @@ def resolve_language_plan(req: dict, messages: list[dict], *, operator_enabled: 
         if bad in req: raise ValueError(f"language_policy: client may not specify {bad}")
 
     lp = req.get("language_policy")
-    if lp is None: mode, body_t, pres = "auto", None, []
+    if lp is None: mode, body_t, pres, allow_structured = "auto", None, [], False
     elif isinstance(lp, dict):
         mode, body_t, raw_p = lp.get("mode", "auto"), lp.get("target"), lp.get("preserve", [])
+        allow_structured = lp.get("allow_structured", False)
         if not isinstance(mode, str) or mode not in VALID_MODES: raise ValueError("invalid language_policy.mode")
         if body_t is not None and not isinstance(body_t, str): raise ValueError("invalid language_policy.target")
+        if not isinstance(allow_structured, bool): raise ValueError("invalid language_policy.allow_structured")
         if not isinstance(raw_p, list) or len(raw_p) > 32 or not all(isinstance(x, str) and 0 < len(x) <= 64 for x in raw_p):
             raise ValueError("invalid language_policy.preserve")
         pres = list(raw_p)
@@ -338,8 +340,16 @@ def resolve_language_plan(req: dict, messages: list[dict], *, operator_enabled: 
     fmt = req.get("response_format")
     if isinstance(req.get("text"), dict) and req["text"].get("format") is not None: fmt = req["text"]["format"]
     if fmt and (not isinstance(fmt, dict) or fmt.get("type") != "text"):
-        if mode in ("strict", "sealed") or require_protected: raise ValueError("structured-output unsupported on protected path")
-        return RequestPolicyPlan("off", None, None, (), None, True, "structured-output", "off/structured-output")
+        fmt_type = fmt.get("type") if isinstance(fmt, dict) else None
+        if not (
+            allow_structured
+            and auth is not None
+            and auth != "ru-strict-script"
+            and fmt_type in ("json_object", "json_schema")
+        ):
+            if mode in ("strict", "sealed") or require_protected:
+                raise ValueError("structured-output unsupported on protected path")
+            return RequestPolicyPlan("off", None, None, (), None, True, "structured-output", "off/structured-output")
     if req.get("logprobs") or req.get("top_logprobs") is not None:
         if mode in ("strict", "sealed") or require_protected: raise ValueError("logprobs unsupported on protected path")
         return RequestPolicyPlan("off", None, None, (), None, True, "logprobs", "off/logprobs")
@@ -388,8 +398,10 @@ def resolve_language_plan(req: dict, messages: list[dict], *, operator_enabled: 
         or (cur_cnt["han"] >= 2 and cur_cnt["hang"] == 0 and cur_cnt["kana"] == 0)
     )
 
-    # Track non-Latin scripts seen across human turns (Invariant U)
-    seen_non_latn: set[str] = set()
+    # Track non-Latin scripts seen across human turns (Invariant U).
+    # Scope incompatible-script conflict checks to the most recent 2 non-Latin human turns so a stray
+    # Han snippet from dozens of turns earlier does not permanently disable protection for the rest of a session.
+    non_latn_turn_scripts: list[set[str]] = []
     governing_script: str | None = None
     governing_text: str = ""
     prior_directive: str | None = None
@@ -400,9 +412,8 @@ def resolve_language_plan(req: dict, messages: list[dict], *, operator_enabled: 
         if cnt["kana"] >= 2: turn_scripts.append("kana")
         if cnt["cyrl"] >= 2: turn_scripts.append("cyrl")
         if cnt["han"] >= 2 and cnt["hang"] == 0 and cnt["kana"] == 0: turn_scripts.append("han")
-        for sc in turn_scripts:
-            seen_non_latn.add(sc)
         if turn_scripts:
+            non_latn_turn_scripts.append(set(turn_scripts))
             governing_script = turn_scripts[0] if len(turn_scripts) == 1 else "multi"
             governing_text = turn_text
             # Newer human turn with non-Latin script clears any older explicit directive unless this turn also gives one
@@ -412,6 +423,7 @@ def resolve_language_plan(req: dict, messages: list[dict], *, operator_enabled: 
             if d_turn is not None:
                 prior_directive = d_turn
 
+    seen_non_latn: set[str] = set().union(*non_latn_turn_scripts[-2:]) if non_latn_turn_scripts else set()
     scripts_seen_t = tuple(sorted(seen_non_latn))
 
     target, reason = auth, ("authoritative" if auth else "")
