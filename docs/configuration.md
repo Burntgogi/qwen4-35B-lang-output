@@ -1,0 +1,58 @@
+# Configuration, Request API & Telemetry (`v0.2.4`)
+
+## 1. Environment Variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `STRATA_LANG_POLICY_STATE` | *(required)* | Path to the 1-line kill-switch file (`off` or `auto`). Toggled without restarting Strata via `release.py enable/disable`. |
+| `STRATA_Q4LP_DIR` | *(required)* | Directory containing compiled `.q4lp` tables (`<profile>.q4lp`). |
+| `STRATA_Q4LP_MTHR` | `2.0` | Target-script logit boost delta on `ko` when `max_forbid > max_valid + margin`. |
+| `STRATA_Q4LP_MARGIN` | `0.5` | Lead margin required before MTHR fires (keeps normal technical English untouched). |
+| `STRATA_DEFAULT_PROFILE` | *(unset)* | Optional operator fallback for pure-Latin tool/wrapper turns. Set `ko-open` to allow `Hang + Latn` with `mthr=0.0` (`strict;profile=ko;tier=open`). |
+| `STRATA_LANG_TELEMETRY_LOG` | *(unset)* | Optional JSONL path for privacy-safe routing metadata (zero prompt text, zero secrets). |
+| `STRATA_Q4LP_INJECT_DIRECTIVE` | `0` (`unset`) | Set `1` to opt into legacy `messages[0]` directive prepending in `auto` mode (off by default to preserve long KV prefix caches). |
+
+## 2. Per-Request `language_policy` API
+
+Pass an optional `language_policy` object in `/v1/chat/completions`, `/v1/responses`, or `/v1/messages`:
+
+```json
+"language_policy": {
+  "mode": "auto",
+  "target": "ko",
+  "preserve": ["累计", "事项"],
+  "allow_structured": false
+}
+```
+
+- **`mode`**: `"auto"` (default), `"strict"`, `"sealed"`, `"off"`.
+- **`target`**: Any of the 15 supported profile IDs (`ko`, `en`, `de`, `fr`, `es`, `pl`, `vi`, `sr-Latn`, `ru`, `uk`, `sr-Cyrl`, `ru-strict-script`, `ja`, `zh-Hans`, `zh-Hant`).
+- **`preserve`**: Up to 32 exact foreign literals (≤64 chars each) allowed verbatim while blocking all other forbidden characters.
+- **`allow_structured`**: Explicit opt-in (`true`) for Strata's `prompt_and_validate` JSON structured output (`json_object` / `json_schema`). Requires an explicit `target` whose script allows ASCII JSON syntax (e.g., `ko`, `en`; `ru-strict-script` remains fail-closed).
+- **Response header**: `X-Strata-Lang-Policy: strict;profile=ko` (or `strict;profile=ko;tier=open`, `off`, `off/abstain`, `off/non-text`, `off/structured-output`, `off/multilingual`).
+
+## 3. Routing Behavior (`Script Lattice / Invariant U`)
+
+- Pure-function scan over all human turns in `messages` (skips `tool_result` / `function_call_output` parts and strips agent/IDE XML wrappers in linear time).
+- Never infers a Latin-only `en` mask when `tools` or harness wrappers are present.
+- Scopes incompatible non-Latin script checks (`off/multilingual`) to the most recent 2 non-Latin human turns.
+- Abstains (`off/non-text`) whenever any turn in the conversation contains media (`input_image`, `image_url`, etc.) to stay compatible with Strata's multimodal `GENI` path.
+- Leaves `messages[0]` untouched in `auto` mode so long KV prefix caches stay warm.
+
+## 4. Telemetry & Audit Commands
+
+```bash
+# Summarize privacy-safe routing JSONL + Strata GPU engine log
+python3 benchmarks/analyze_telemetry.py \
+  --telemetry "$RUNTIME/routing-telemetry.jsonl" \
+  --engine-log /path/to/engine-mainstream.log
+
+# Full 15-case adversarial + A/B throughput audit
+python3 benchmarks/live_audit.py \
+  --host 127.0.0.1 --port 18086 \
+  --model qwen4-35b-a3b-ud-q8_k_xl \
+  --state-file "$RUNTIME/policy-state"
+
+# Run local test suite (optional QWEN4_ASSETS_DIR unlocks 5 full-vocab/Strata tests)
+python3 -m pytest -v
+```

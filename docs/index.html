@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Interactive architecture, MTHR simulator, live benchmarks, and setup guide for qwen4-35B-lang-output on Strata 0.1.75.1.">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-W19iSeX8YfGlzsKcMlZJyX7iIiL6nCz2JLyV0B6abvQ='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>qwen4-35B-lang-output · Multilingual Output Policy for Qwen4 on Strata</title>
+<meta name="description" content="Interactive architecture, MTHR simulator, live MTP and DFlash2 benchmarks, and setup guide for qwen4-35B-lang-output v0.2.4 on Strata 0.1.75.1-0.1.77.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6N2ZFCVcVuHl1nbinyqTyykrxrJc5j7LaXraLZnUKlM='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>qwen4-35B-lang-output v0.2.4 · Multilingual Output Policy for Qwen4 on Strata</title>
 <style>
 :root {
   color-scheme: light;
@@ -65,7 +65,7 @@ h3 { margin: 0 0 6px; font-size: 1.05rem; letter-spacing: -0.02em; }
 .kpi-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
 .kpi { background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
 .kpi-lbl { font-size: 0.76rem; color: var(--muted); font-weight: 650; }
-.kpi-val { font-size: 1.65rem; font-weight: 800; color: var(--green); letter-spacing: -0.03em; margin: 2px 0; }
+.kpi-val { font-size: 1.6rem; font-weight: 800; color: var(--green); letter-spacing: -0.03em; margin: 2px 0; }
 .kpi-sub { font-size: 0.76rem; color: var(--muted); }
 
 section.block { padding-block: 26px; }
@@ -102,12 +102,12 @@ section.block { padding-block: 26px; }
 
 /* Benchmarks & Languages */
 .bench-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
-.seg { display: inline-flex; gap: 6px; background: var(--mint-soft); padding: 4px; border-radius: 10px; border: 1px solid var(--line); }
-.seg button { border: 0; background: transparent; padding: 6px 12px; border-radius: 7px; font-size: 0.82rem; font-weight: 700; color: var(--muted); }
+.seg { display: inline-flex; gap: 4px; flex-wrap: wrap; background: var(--mint-soft); padding: 4px; border-radius: 10px; border: 1px solid var(--line); }
+.seg button { border: 0; background: transparent; padding: 6px 11px; border-radius: 7px; font-size: 0.8rem; font-weight: 700; color: var(--muted); }
 .seg button[aria-pressed="true"] { background: var(--white); color: var(--green-dark); box-shadow: 0 1px 2px rgba(0,0,0,0.06); }
 .bench-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .metric-card { background: var(--mint-soft); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
-.m-bar-row { display: grid; grid-template-columns: 46px 1fr 78px; gap: 8px; align-items: center; font-size: 0.8rem; margin-top: 6px; }
+.m-bar-row { display: grid; grid-template-columns: 54px 1fr 94px; gap: 8px; align-items: center; font-size: 0.8rem; margin-top: 6px; }
 .lang-pills { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
 .lpill { padding: 4px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; background: var(--mint); color: var(--green-dark); border: 1px solid #c5e2d0; }
 .lpill.opt { background: var(--white); color: var(--muted); border-color: var(--line); }
@@ -143,7 +143,7 @@ footer .frame { display: flex; justify-content: space-between; gap: 12px; flex-w
       <a href="#arch">Architecture</a>
       <a href="#sim">MTHR Simulator</a>
       <a href="#bench">Benchmarks</a>
-      <a href="#setup">Setup & Rollback</a>
+      <a href="#setup">Setup &amp; Rollback</a>
       <a class="lang-pill" href="index.ko.html">한국어</a>
     </nav>
   </div>
@@ -152,28 +152,28 @@ footer .frame { display: flex; justify-content: space-between; gap: 12px; flex-w
 <main class="frame">
   <section class="hero">
     <div>
-      <p class="overline mono">STRATA 0.1.75.1 · v0.2.0 · 15 LANGUAGES</p>
+      <p class="overline mono">STRATA 0.1.75.1–0.1.77 · v0.2.4 · MTP &amp; DFLASH2 · 15 LANGUAGES</p>
       <h1>Zero Cross-Script Leaks,<br>Zero Weight Changes</h1>
-      <p class="lead">Combines a UTF-8 byte-level DFA, L2-resident GPU bitsets, Theorem 4 greedy fast-path, and Margin-Aware MTHR to guarantee 0% cross-script leaks on Qwen4-35B-A3B at 99.1–100.5% native speed.</p>
+      <p class="lead">Combines Script Lattice routing, a UTF-8 byte-level DFA, L2-resident GPU bitsets (&lt;124 KiB), Theorem 4 greedy fast-path, and Margin-Aware MTHR to guarantee 0% cross-script leaks on Qwen4-35B-A3B across MTP and DFlash2.</p>
       <div class="cta-row">
         <a class="btn-primary" href="#arch">Explore Architecture</a>
         <a class="btn-ghost" href="assets/infographic-en.png">View One-Page Infographic</a>
       </div>
     </div>
     <div class="kpi-grid">
-      <div class="kpi"><div class="kpi-lbl">Dual 3090 Greedy A/B</div><div class="kpi-val mono">99.05%</div><div class="kpi-sub mono">191.09 / 192.92 tok/s · Fast-Path 99.8%</div></div>
-      <div class="kpi"><div class="kpi-lbl">Dual 3090 Sampled A/B</div><div class="kpi-val mono">100.45%</div><div class="kpi-sub mono">192.88 / 192.01 tok/s · 0% overhead</div></div>
+      <div class="kpi"><div class="kpi-lbl">Dual 3090 · DFlash2 (0.1.77)</div><div class="kpi-val mono">223.1 tok/s</div><div class="kpi-sub mono">8,486 tok/s 15K prefill · 1,962 GPU blocks</div></div>
+      <div class="kpi"><div class="kpi-lbl">Dual 3090 · MTP A/B</div><div class="kpi-val mono">99.1–100.5%</div><div class="kpi-sub mono">Greedy 99.05% (FP 99.8%) · Sampled 100.45%</div></div>
       <div class="kpi"><div class="kpi-lbl">Cross-Script Leaks (AUTO)</div><div class="kpi-val mono">0 / 0</div><div class="kpi-sub">vs up to 10 Han chars in OFF 700-tok runs</div></div>
-      <div class="kpi"><div class="kpi-lbl">Profiles (UCD 17.0)</div><div class="kpi-val mono">15</div><div class="kpi-sub"><124 KiB table reused across Q8 & Q6</div></div>
+      <div class="kpi"><div class="kpi-lbl">Profiles &amp; Tests (UCD 17.0)</div><div class="kpi-val mono">15 · 69/69</div><div class="kpi-sub">&lt;124 KiB table · 0.1.75.1/0.1.77 dual-anchor</div></div>
     </div>
   </section>
 
   <section class="block" id="arch">
     <h2>1. Interactive Pipeline Architecture</h2>
-    <p class="sec-desc">Click any stage to inspect byte-level UTF-8 state tracking, Theorem 4 skip proof, L2 GPU masking, and fail-closed commit barriers.</p>
+    <p class="sec-desc">Click any stage to inspect Script Lattice routing, byte-level UTF-8 state tracking, Theorem 4 skip proof, L2 GPU masking, and Strata 0.1.77 dual-anchor barriers.</p>
     <div class="card">
       <div class="pipe-steps" role="tablist">
-        <button class="pipe-btn" type="button" role="tab" aria-selected="true"><strong>1. Admission</strong><small>Dynamic lang_allow</small></button><button class="pipe-btn" type="button" role="tab" aria-selected="false"><strong>2. UTF-8 DFA</strong><small>248K byte states</small></button><button class="pipe-btn" type="button" role="tab" aria-selected="false"><strong>3. Theorem 4</strong><small>~99.8% Greedy skip</small></button><button class="pipe-btn" type="button" role="tab" aria-selected="false"><strong>4. GPU L2+MTHR</strong><small>0 PCIe · 3 kernels</small></button><button class="pipe-btn" type="button" role="tab" aria-selected="false"><strong>5. Barriers</strong><small>Fail-closed guard</small></button>
+        <button class="pipe-btn" type="button" role="tab" aria-selected="true"><strong>1. Admission</strong><small>Script Lattice · GENI</small></button><button class="pipe-btn" type="button" role="tab" aria-selected="false"><strong>2. UTF-8 DFA</strong><small>248K byte states</small></button><button class="pipe-btn" type="button" role="tab" aria-selected="false"><strong>3. Theorem 4</strong><small>~99.8% Greedy skip</small></button><button class="pipe-btn" type="button" role="tab" aria-selected="false"><strong>4. GPU L2+MTHR</strong><small>0 PCIe · 3 kernels</small></button><button class="pipe-btn" type="button" role="tab" aria-selected="false"><strong>5. Barriers</strong><small>0.1.77 + Telemetry</small></button>
       </div>
       <div class="pipe-detail">
         <div>
@@ -193,7 +193,7 @@ footer .frame { display: flex; justify-content: space-between; gap: 12px; flex-w
         <div class="presets">
           <button class="preset-btn" type="button" data-han="12.0" data-en="4.2" data-ko="3.5" data-margin="0.5" data-delta="2.0">Han Leak Spike ('累计')</button>
           <button class="preset-btn" type="button" data-han="2.0" data-en="11.0" data-ko="10.5" data-margin="0.5" data-delta="2.0">Valid Tech English ('HTTP')</button>
-          <button class="preset-btn" type="button" data-han="8.3" data-en="8.0" data-ko="7.5" data-margin="0.5" data-delta="2.0">Marginal Spike (<= margin)</button>
+          <button class="preset-btn" type="button" data-han="8.3" data-en="8.0" data-ko="7.5" data-margin="0.5" data-delta="2.0">Marginal Spike (&lt;= margin)</button>
         </div>
         <div class="slider-row"><div class="slider-head"><span>Forbidden Han ('累计') logit</span><span class="mono" id="v-han">12.0</span></div><input id="sl-han" type="range" min="0" max="15" step="0.1" value="12.0"></div>
         <div class="slider-row"><div class="slider-head"><span>Valid Latin ('total' / 'HTTP') logit</span><span class="mono" id="v-en">4.2</span></div><input id="sl-en" type="range" min="0" max="15" step="0.1" value="4.2"></div>
@@ -211,26 +211,27 @@ footer .frame { display: flex; justify-content: space-between; gap: 12px; flex-w
   </section>
 
   <section class="block" id="bench">
-    <h2>3. Live Server Benchmarks & 15-Language Matrix</h2>
-    <p class="sec-desc">Measured with benchmarks/live_audit.py on live Q8_K_XL and Q6_K_XL CUDA servers.</p>
+    <h2>3. Live Server Benchmarks &amp; 15-Language Matrix</h2>
+    <p class="sec-desc">Measured on live CUDA servers across Strata 0.1.77 DFlash2 and Strata 0.1.75.1 MTP (Q8_K_XL and Q6_K_XL).</p>
     <div class="card">
       <div class="bench-head">
         <strong id="b-title"></strong>
         <div class="seg">
-          <button class="bench-btn" type="button" data-srv="q8" aria-pressed="true">Dual RTX 3090 (Q8_K_XL)</button>
+          <button class="bench-btn" type="button" data-srv="dflash2" aria-pressed="true">Dual 3090 DFlash2 (0.1.77)</button>
+          <button class="bench-btn" type="button" data-srv="q8" aria-pressed="false">Dual 3090 MTP (Q8_K_XL)</button>
           <button class="bench-btn" type="button" data-srv="q6" aria-pressed="false">3070 Ti + 3070 (Q6_K_XL)</button>
         </div>
       </div>
       <div class="bench-cols">
         <div class="metric-card">
-          <div style="display:flex;justify-content:space-between;font-weight:700;font-size:0.86rem;"><span>Greedy (temp=0.0 · Theorem 4)</span><span class="mono" style="color:var(--green);" id="b-gratio"></span></div>
-          <div class="m-bar-row mono"><span>OFF</span><div class="bar-track"><div class="bar-fill fill-en" id="b-goff"></div></div><span id="b-goff-v"></span></div>
-          <div class="m-bar-row mono"><span>AUTO</span><div class="bar-track"><div class="bar-fill fill-ko" id="b-gauto"></div></div><span id="b-gauto-v"></span></div>
+          <div style="display:flex;justify-content:space-between;font-weight:700;font-size:0.86rem;"><span id="b-c1-title"></span><span class="mono" style="color:var(--green);" id="b-gratio"></span></div>
+          <div class="m-bar-row mono"><span id="b-r1a-l"></span><div class="bar-track"><div class="bar-fill fill-en" id="b-goff"></div></div><span id="b-goff-v"></span></div>
+          <div class="m-bar-row mono"><span id="b-r1b-l"></span><div class="bar-track"><div class="bar-fill fill-ko" id="b-gauto"></div></div><span id="b-gauto-v"></span></div>
         </div>
         <div class="metric-card">
-          <div style="display:flex;justify-content:space-between;font-weight:700;font-size:0.86rem;"><span>Sampled (temp=0.6 · GPU L2 + MTHR)</span><span class="mono" style="color:var(--green);" id="b-sratio"></span></div>
-          <div class="m-bar-row mono"><span>OFF</span><div class="bar-track"><div class="bar-fill fill-en" id="b-soff"></div></div><span id="b-soff-v"></span></div>
-          <div class="m-bar-row mono"><span>AUTO</span><div class="bar-track"><div class="bar-fill fill-ko" id="b-sauto"></div></div><span id="b-sauto-v"></span></div>
+          <div style="display:flex;justify-content:space-between;font-weight:700;font-size:0.86rem;"><span id="b-c2-title"></span><span class="mono" style="color:var(--green);" id="b-sratio"></span></div>
+          <div class="m-bar-row mono"><span id="b-r2a-l"></span><div class="bar-track"><div class="bar-fill fill-en" id="b-soff"></div></div><span id="b-soff-v"></span></div>
+          <div class="m-bar-row mono"><span id="b-r2b-l"></span><div class="bar-track"><div class="bar-fill fill-ko" id="b-sauto"></div></div><span id="b-sauto-v"></span></div>
         </div>
       </div>
       <p id="b-note" style="margin:12px 0 0;font-size:0.84rem;color:var(--muted);"></p>
@@ -255,13 +256,13 @@ footer .frame { display: flex; justify-content: space-between; gap: 12px; flex-w
   </section>
 
   <section class="block" id="setup">
-    <h2>4. Setup, Build, Verify & Rollback Generator</h2>
+    <h2>4. Setup, Build, Verify &amp; Rollback Generator</h2>
     <p class="sec-desc">Paths stay in browser memory only—zero storage, zero network calls.</p>
     <div class="card cmd-grid">
       <div>
         <label class="field">Strata Checkout<input id="in-strata" value="/path/to/Strata" autocomplete="off" spellcheck="false"></label>
         <label class="field">Qwen4 Pack<input id="in-pack" value="/path/to/qwen4-pack" autocomplete="off" spellcheck="false"></label>
-        <label class="field">Runtime Dir<input id="in-runtime" value="$HOME/.local/share/qwen4-35B-lang-output/v0.2.0" autocomplete="off" spellcheck="false"></label>
+        <label class="field">Runtime Dir<input id="in-runtime" value="$HOME/.local/share/qwen4-35B-lang-output/v0.2.4" autocomplete="off" spellcheck="false"></label>
         <div class="field-2">
           <label class="field">Port<input id="in-port" value="18086" autocomplete="off"></label>
           <label class="field">CUDA Arch<input id="in-arch" value="86" autocomplete="off"></label>
@@ -270,7 +271,7 @@ footer .frame { display: flex; justify-content: space-between; gap: 12px; flex-w
       </div>
       <div>
         <div class="tabs" role="tablist">
-          <button class="tab-btn" type="button" role="tab" data-tab="prepare" aria-selected="true">1. Prepare</button><button class="tab-btn" type="button" role="tab" data-tab="build" aria-selected="false">2. Build & Env</button><button class="tab-btn" type="button" role="tab" data-tab="verify" aria-selected="false">3. Verify</button><button class="tab-btn" type="button" role="tab" data-tab="rollback" aria-selected="false">4. Rollback</button>
+          <button class="tab-btn" type="button" role="tab" data-tab="prepare" aria-selected="true">1. Prepare</button><button class="tab-btn" type="button" role="tab" data-tab="build" aria-selected="false">2. Build &amp; Env</button><button class="tab-btn" type="button" role="tab" data-tab="verify" aria-selected="false">3. Verify</button><button class="tab-btn" type="button" role="tab" data-tab="rollback" aria-selected="false">4. Rollback</button>
         </div>
         <div class="terminal">
           <div class="term-top"><span>Bash</span><button class="copy-btn" type="button" id="copy-cmd">Copy</button></div>
@@ -284,67 +285,90 @@ footer .frame { display: flex; justify-content: space-between; gap: 12px; flex-w
 
 <footer>
   <div class="frame">
-    <span>qwen4-35B-lang-output v0.2.0 · Apache-2.0 (with Strata MIT attribution)</span>
-    <span><a href="security-audit.md">Security Audit</a> · <a href="workflow.md">Flowcharts</a> · <a href="../README.md">README</a></span>
+    <span>qwen4-35B-lang-output v0.2.4 · Apache-2.0 (Strata MIT &amp; Unicode License v3 notices included)</span>
+    <span><a href="https://github.com/Burntgogi/qwen4-35B-lang-output/blob/main/docs/benchmarks.md">Benchmarks</a> · <a href="https://github.com/Burntgogi/qwen4-35B-lang-output/blob/main/docs/configuration.md">API &amp; Config</a> · <a href="https://github.com/Burntgogi/qwen4-35B-lang-output/blob/main/docs/workflow.md">Flowcharts</a> · <a href="https://github.com/Burntgogi/qwen4-35B-lang-output/blob/main/docs/security-audit.md">Security Audit</a> · <a href="https://github.com/Burntgogi/qwen4-35B-lang-output">GitHub</a></span>
   </div>
 </footer>
 <script>
 (function() {
-  
-        const STAGES = [
-          {
-            btn: ["1. Admission", "Dynamic lang_allow"],
-            title: "Service.prepare() · Routing & Dynamic Control/Literal Allowlist",
-            body: "Determines target profile from explicit language_policy, user directives, or prose detection. Dynamically resolves <tool_call>/<\/tool_call> (when tools are present), <think>/<\/think> (when thinking is allowed), and quoted preserve_literals into a bounded valid-UTF-8 lang_allow list while blocking all other 25,000+ foreign script characters.",
-            code: "X-Strata-Lang-Policy: strict;profile=ko\nlang_profile=ko lang_mthr=2.00 lang_margin=0.50\nlang_allow=248058,248059,248068,248069"
-          },
-          {
-            btn: ["2. UTF-8 DFA", "248,320 BPE tokens"],
-            title: "UCD 17.0.0 Byte-Level DFA (Solves Shared Continuation Token 231)",
-            body: "Token 231 (0x89) completes Hangul '홉' after 32481 (0xED 0x99), but completes Han '三' after 95724 (0xE4 0xB8). The byte DFA tracks exact UTF-8 state so token 231 stays legal on Korean paths while Han lead bytes are blocked at root. Compiled .q4lp tables stay under 124 KiB and are reused across Q8/Q6 quantizations.",
-            code: "Root(0) --[32481: ED 99]--> MidHangul --[231: 89]--> '홉' (ALLOWED)\nRoot(0) --[95724: E4 B8]--> BLOCKED (Han lead bytes)\nRoot(0) --[  231: 89   ]--> BLOCKED (orphan continuation)"
-          },
-          {
-            btn: ["3. Theorem 4", "~99.8% Greedy Skip"],
-            title: "Greedy Optimistic Fast-Path (Mathematically Exact ~0 us Path)",
-            body: "On greedy decode without penalties, if Strata's unmasked bitplane argmax h_out[0..T-1] is already valid on every window row, then argmax over valid tokens equals the unmasked argmax and max_forbid <= max_valid (MTHR cannot fire). Full 248K FP32 logit materialization and all 3 GPU mask kernels are skipped.",
-            code: "// verify.cpp (run & pl_finish)\nif (!sampled && hist_d_ == nullptr &&\n    greedy_fast_path_all_valid(*q4lp_win, h_out_, T)) {\n    // Skip ensure_full_logits + 3 GPU kernels (~0.00 us)\n}"
-          },
-          {
-            btn: ["4. GPU L2 + MTHR", "0 PCIe · 3 Kernels"],
-            title: "L2-Resident Bitset Mask + Margin-Aware MTHR + Sentinel Guard",
-            body: "Runs only when sampling or when greedy argmax hits a forbidden token. Root bitsets (<=124 KiB) stay resident in GPU L2 cache (0 bytes PCIe per step). Margin-Aware MTHR boosts valid target-script logits (+2.0) only when max_forbid > max_valid + margin (0.5), rescuing natural Korean without touching valid English tech terms.",
-            code: "Pass 1: q4lp_mask_and_stats_indexed_kernel  (float4 vectorized)\nPass 2: q4lp_mthr_boost_indexed_kernel      (if mf > mv + margin)\nPass 3: q4lp_sentinel_guard_and_reset_kernel (-1/-2 + telemetry + GPU reset)"
-          },
-          {
-            btn: ["5. Barriers & Guard", "Fail-Closed Checks"],
-            title: "Pre-KV Commit Barrier + VisibleStreamGuard + GPU Telemetry",
-            body: "Before ver.commit() / pl_commit_async(), commit_barrier checks every accepted token and remaining UTF-8 closing budget. VisibleStreamGuard enforces chunk-invariant UTF-8 and literal quotas (max 32/literal on server), while Strata logs per-request GPU telemetry on completion.",
-            code: "strata serve: q4lp profile=ko rows=230 fast_greedy=222 gpu_masked=8\n  forbid_top1_blocked=4 mthr_triggered=4 extra_allow=8 mthr=2.00 margin=0.50"
-          }
-        ];
-        const BENCH = {
-          q8: {
-            title: "Dual RTX 3090 (48 GB) · Qwen4-35B-A3B UD-Q8_K_XL",
-            gOff: 192.92, gAuto: 191.09, gRatio: "99.05%",
-            sOff: 192.01, sAuto: 192.88, sRatio: "100.45%",
-            note: "700-tok long essay (t=0.6): OFF leaked up to 10 Han chars vs AUTO 0 · Theorem 4 Fast-Path hit 99.78%"
-          },
-          q6: {
-            title: "RTX 3070 Ti + RTX 3070 (16 GB) · Qwen4-35B-A3B UD-Q6_K_XL",
-            gOff: 77.31, gAuto: 73.15, gRatio: "94.62%",
-            sOff: 82.29, sAuto: 74.18, sRatio: "90.14%",
-            note: "700-tok long essay (t=0.6): OFF leaked up to 9 Han chars vs AUTO 0 · 16 GB partial-offload has PCIe variance (67–98 tok/s)"
-          }
-        };
-        const T_VERDICT_MTHR = (gap, margin, koFinal, enVal) =>
-          `MTHR FIRED! (forbidden lead +${gap.toFixed(1)} > margin ${margin.toFixed(1)}) -> Korean '누' boosted to ${koFinal.toFixed(1)} vs English ${enVal.toFixed(1)} -> Natural Korean selected`;
-        const T_VERDICT_NOMTHR_BLOCK = (gap, margin, winner) =>
-          `Forbidden token masked; MTHR stayed quiet (lead +${gap.toFixed(1)} <= margin ${margin.toFixed(1)}) -> Zero logit boost, valid top-1 '${winner}' selected`;
-        const T_VERDICT_CLEAN = (winner) =>
-          `Forbidden token is NOT top-1 -> 0% MTHR perturbation, valid token '${winner}' passes untouched (Theorem 4 Fast-Path on greedy)`;
-        const T_COPIED = "Copied to clipboard.";
-        
+  const STAGES = [
+    {
+      title: "Service.prepare() · Script Lattice (Invariant U), GENI Abstain & allow_structured",
+      body: "Scans all human turns as a pure function (skipping tool_result / function_call_output and stripping IDE/agent XML wrappers). Invariant U prevents Latin-only en inference under tools or wrappers and leaves messages[0] untouched in auto mode to preserve KV prefix caches. Conversation-wide multimodal GENI abstain protects image turns, while explicit allow_structured=true keeps JSON responses protected.",
+      code: "X-Strata-Lang-Policy: strict;profile=ko
+language_policy: {mode:'strict', target:'ko', allow_structured:true}
+lang_allow=248058,248059,248068,248069 (tools / think / preserve)"
+    },
+    {
+      title: "UCD 17.0.0 Byte-Level DFA (Solves Shared Continuation Token 231)",
+      body: "Token 231 (0x89) completes Hangul '홉' after 32481 (0xED 0x99), but completes Han '三' after 95724 (0xE4 0xB8). The byte DFA tracks exact UTF-8 state so token 231 stays legal on Korean paths while Han lead bytes are blocked at root. Compiled .q4lp tables stay under 124 KiB and are reused across Q8/Q6 quantizations.",
+      code: "Root(0) --[32481: ED 99]--> MidHangul --[231: 89]--> '홉' (ALLOWED)
+Root(0) --[95724: E4 B8]--> BLOCKED (Han lead bytes)
+Root(0) --[  231: 89   ]--> BLOCKED (orphan continuation)"
+    },
+    {
+      title: "Greedy Optimistic Fast-Path (Mathematically Exact ~0 us Path)",
+      body: "On greedy decode without penalties, if Strata's unmasked bitplane argmax h_out[0..T-1] is already valid on every window row, then argmax over valid tokens equals the unmasked argmax and max_forbid <= max_valid (MTHR cannot fire). Full 248K FP32 logit materialization and all 3 GPU mask kernels are skipped.",
+      code: "// verify.cpp (run & pl_finish)
+if (!sampled && hist_d_ == nullptr &&
+    greedy_fast_path_all_valid(*q4lp_win, h_out_, T)) {
+    // Skip ensure_full_logits + 3 GPU kernels (~0.00 us)
+}"
+    },
+    {
+      title: "L2-Resident Bitset Mask + Margin-Aware MTHR + Sentinel Guard",
+      body: "Runs only when sampling or when greedy argmax hits a forbidden token. Root bitsets (<=124 KiB) stay resident in GPU L2 cache (0 bytes PCIe per step). Margin-Aware MTHR boosts valid target-script logits (+2.0) only when max_forbid > max_valid + margin (0.5), rescuing natural Korean without touching valid English tech terms.",
+      code: "Pass 1: q4lp_mask_and_stats_indexed_kernel  (float4 vectorized)
+Pass 2: q4lp_mthr_boost_indexed_kernel      (if mf > mv + margin)
+Pass 3: q4lp_sentinel_guard_and_reset_kernel (-1/-2 + telemetry + GPU reset)"
+    },
+    {
+      title: "Strata 0.1.75.1–0.1.77 Dual-Anchor Barriers + VisibleStreamGuard + JSONL Telemetry",
+      body: "Supports both Strata 0.1.75.1 (MTP) and Strata 0.1.77 (DFlash2 + adapt_thr) with pre-KV commit barriers before ver.commit() / pl_commit_async(). VisibleStreamGuard enforces chunk-invariant UTF-8 and literal quotas (max 32/literal), while optional STRATA_LANG_TELEMETRY_LOG records privacy-safe metadata with zero prompt text.",
+      code: "strata serve: q4lp profile=ko rows=230 fast_greedy=222 gpu_masked=8
+  forbid_top1_blocked=4 mthr_triggered=4 extra_allow=8 mthr=2.00 margin=0.50"
+    }
+  ];
+  const BENCH = {
+    dflash2: {
+      title: "Dual RTX 3090 (48 GB) · Strata 0.1.77 DFlash2 · Qwen4-35B-A3B UD-Q8_K_XL",
+      c1Title: "Decode Throughput (AUTO Active)", c1Badge: "+15.7% vs MTP",
+      r1aL: "MTP", r1aV: "192.9 tok/s", r1aP: 82.1,
+      r1bL: "DFlash2", r1bV: "223.1 tok/s", r1bP: 95.0,
+      c2Title: "Live Production Telemetry (0 Leaks)", c2Badge: "100% blocked",
+      r2aL: "Blocked", r2aV: "1,962 top-1", r2aP: 95.0,
+      r2bL: "MTHR", r2bV: "1,165 rescues", r2bP: 59.4,
+      note: "Strata 0.1.77 DFlash2 live metrics: 223.1 tok/s decode, 8,486 tok/s 15K prefill, 1,962 forbidden top-1 blocks and 1,165 MTHR rescues with 0 cross-script leaks."
+    },
+    q8: {
+      title: "Dual RTX 3090 (48 GB) · Strata 0.1.75.1 MTP · Qwen4-35B-A3B UD-Q8_K_XL",
+      c1Title: "Greedy (temp=0.0 · Theorem 4)", c1Badge: "99.05%",
+      r1aL: "OFF", r1aV: "192.92 tok/s", r1aP: 94.1,
+      r1bL: "AUTO", r1bV: "191.09 tok/s", r1bP: 93.2,
+      c2Title: "Sampled (temp=0.6 · GPU L2 + MTHR)", c2Badge: "100.45%",
+      r2aL: "OFF", r2aV: "192.01 tok/s", r2aP: 93.7,
+      r2bL: "AUTO", r2bV: "192.88 tok/s", r2bP: 94.1,
+      note: "700-tok long essay (t=0.6): OFF leaked up to 10 Han chars vs AUTO 0 · Theorem 4 Fast-Path hit 99.78%."
+    },
+    q6: {
+      title: "RTX 3070 Ti + RTX 3070 (16 GB) · Strata 0.1.75.1 MTP · Qwen4-35B-A3B UD-Q6_K_XL",
+      c1Title: "Greedy (temp=0.0 · Theorem 4)", c1Badge: "94.62%",
+      r1aL: "OFF", r1aV: "77.31 tok/s", r1aP: 77.3,
+      r1bL: "AUTO", r1bV: "73.15 tok/s", r1bP: 73.2,
+      c2Title: "Sampled (temp=0.6 · GPU L2 + MTHR)", c2Badge: "90.14%",
+      r2aL: "OFF", r2aV: "82.29 tok/s", r2aP: 82.3,
+      r2bL: "AUTO", r2bV: "74.18 tok/s", r2bP: 74.2,
+      note: "700-tok long essay (t=0.6): OFF leaked up to 9 Han chars vs AUTO 0 · 16 GB partial-offload has PCIe variance (67–98 tok/s)."
+    }
+  };
+  const T_VERDICT_MTHR = (gap, margin, koFinal, enVal) =>
+    `MTHR FIRED! (forbidden lead +${gap.toFixed(1)} > margin ${margin.toFixed(1)}) -> Korean '누' boosted to ${koFinal.toFixed(1)} vs English ${enVal.toFixed(1)} -> Natural Korean selected`;
+  const T_VERDICT_NOMTHR_BLOCK = (gap, margin, winner) =>
+    `Forbidden token masked; MTHR stayed quiet (lead +${gap.toFixed(1)} <= margin ${margin.toFixed(1)}) -> Zero logit boost, valid top-1 '${winner}' selected`;
+  const T_VERDICT_CLEAN = (winner) =>
+    `Forbidden token is NOT top-1 -> 0% MTHR perturbation, valid token '${winner}' passes untouched (Theorem 4 Fast-Path on greedy)`;
+  const T_COPIED = "Copied to clipboard.";
+  const T_COPY_FAIL = "Select & copy manually.";
 
   // 1. Pipeline Explorer
   const stepBtns = Array.from(document.querySelectorAll('.pipe-btn'));
@@ -421,24 +445,30 @@ footer .frame { display: flex; justify-content: space-between; gap: 12px; flex-w
   // 3. Benchmark Switcher
   const bBtns = Array.from(document.querySelectorAll('.bench-btn'));
   function renderBench(key) {
-    const d = BENCH[key] || BENCH.q8;
+    const d = BENCH[key] || BENCH.dflash2;
     bBtns.forEach((b) => b.setAttribute('aria-pressed', b.dataset.srv === key ? 'true' : 'false'));
     document.getElementById('b-title').textContent = d.title;
-    document.getElementById('b-gratio').textContent = d.gRatio;
-    document.getElementById('b-sratio').textContent = d.sRatio;
-    document.getElementById('b-goff-v').textContent = d.gOff.toFixed(2) + ' tok/s';
-    document.getElementById('b-gauto-v').textContent = d.gAuto.toFixed(2) + ' tok/s';
-    document.getElementById('b-soff-v').textContent = d.sOff.toFixed(2) + ' tok/s';
-    document.getElementById('b-sauto-v').textContent = d.sAuto.toFixed(2) + ' tok/s';
-    const scale = key === 'q8' ? 205 : 100;
-    document.getElementById('b-goff').style.width = (d.gOff / scale * 100).toFixed(1) + '%';
-    document.getElementById('b-gauto').style.width = (d.gAuto / scale * 100).toFixed(1) + '%';
-    document.getElementById('b-soff').style.width = (d.sOff / scale * 100).toFixed(1) + '%';
-    document.getElementById('b-sauto').style.width = (d.sAuto / scale * 100).toFixed(1) + '%';
+    document.getElementById('b-c1-title').textContent = d.c1Title;
+    document.getElementById('b-gratio').textContent = d.c1Badge;
+    document.getElementById('b-r1a-l').textContent = d.r1aL;
+    document.getElementById('b-goff').style.width = d.r1aP + '%';
+    document.getElementById('b-goff-v').textContent = d.r1aV;
+    document.getElementById('b-r1b-l').textContent = d.r1bL;
+    document.getElementById('b-gauto').style.width = d.r1bP + '%';
+    document.getElementById('b-gauto-v').textContent = d.r1bV;
+
+    document.getElementById('b-c2-title').textContent = d.c2Title;
+    document.getElementById('b-sratio').textContent = d.c2Badge;
+    document.getElementById('b-r2a-l').textContent = d.r2aL;
+    document.getElementById('b-soff').style.width = d.r2aP + '%';
+    document.getElementById('b-soff-v').textContent = d.r2aV;
+    document.getElementById('b-r2b-l').textContent = d.r2bL;
+    document.getElementById('b-sauto').style.width = d.r2bP + '%';
+    document.getElementById('b-sauto-v').textContent = d.r2bV;
     document.getElementById('b-note').textContent = d.note;
   }
   bBtns.forEach((b) => b.addEventListener('click', () => renderBench(b.dataset.srv)));
-  renderBench('q8');
+  renderBench('dflash2');
 
   // 4. Command Generator
   let curTab = 'prepare';
@@ -447,24 +477,71 @@ footer .frame { display: flex; justify-content: space-between; gap: 12px; flex-w
   const cmdOut = document.getElementById('cmd-out');
   const copyStatus = document.getElementById('copy-status');
 
-  function q(s) { return "'" + String(s).replace(/'/g, "'\"'\"'") + "'"; }
+  function q(s) { return "'" + String(s).replace(/'/g, "'"'"'") + "'"; }
   function renderCmd() {
     const strata = document.getElementById('in-strata').value.trim() || '/path/to/Strata';
     const pack = document.getElementById('in-pack').value.trim() || '/path/to/qwen4-pack';
-    const rt = document.getElementById('in-runtime').value.trim() || '$HOME/.local/share/qwen4-35B-lang-output/v0.2.0';
+    const rt = document.getElementById('in-runtime').value.trim() || '$HOME/.local/share/qwen4-35B-lang-output/v0.2.4';
     const port = (document.getElementById('in-port').value.trim() || '18086').replace(/[^0-9]/g, '') || '18086';
     const arch = (document.getElementById('in-arch').value.trim() || '86').replace(/[^0-9a-zA-Z_-]/g, '') || '86';
     const profs = (document.getElementById('in-profiles').value.trim() || 'ko,en,ru,ja,zh-Hans,zh-Hant').replace(/[^0-9a-zA-Z,_-]/g, '');
 
     let txt = '';
     if (curTab === 'prepare') {
-      txt = `STRATA=${q(strata)}\nPACK=${q(pack)}\nRUNTIME=${q(rt)}\n\npython3 release.py prepare \\\n  --strata "$STRATA" \\\n  --pack "$PACK" \\\n  --runtime "$RUNTIME" \\\n  --profiles ${q(profs)}`;
+      txt = `STRATA=${q(strata)}
+PACK=${q(pack)}
+RUNTIME=${q(rt)}
+
+python3 release.py prepare \
+  --strata "$STRATA" \
+  --pack "$PACK" \
+  --runtime "$RUNTIME" \
+  --profiles ${q(profs)}`;
     } else if (curTab === 'build') {
-      txt = `RUNTIME=${q(rt)}\n\nCUDA_VISIBLE_DEVICES="" cmake -S "$RUNTIME/source/engine" -B "$RUNTIME/build-q4_lite" \\\n  -DCMAKE_BUILD_TYPE=Release -DSTRATA_GEOMETRY=q4_lite \\\n  -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF \\\n  -DCMAKE_CUDA_ARCHITECTURES=${arch} -DCMAKE_BUILD_RPATH='$ORIGIN'\n\nCUDA_VISIBLE_DEVICES="" cmake --build "$RUNTIME/build-q4_lite" --target strata -j "$(nproc)"\n\nexport STRATA_LANG_POLICY_STATE="$RUNTIME/policy-state"\nexport STRATA_Q4LP_DIR="$RUNTIME/tables"\nexport STRATA_Q4LP_MTHR=2.0\nexport STRATA_Q4LP_MARGIN=0.5`;
+      txt = `RUNTIME=${q(rt)}
+
+CUDA_VISIBLE_DEVICES="" cmake -S "$RUNTIME/source/engine" -B "$RUNTIME/build-q4_lite" \
+  -DCMAKE_BUILD_TYPE=Release -DSTRATA_GEOMETRY=q4_lite \
+  -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF \
+  -DCMAKE_CUDA_ARCHITECTURES=${arch} -DCMAKE_BUILD_RPATH='$ORIGIN'
+
+CUDA_VISIBLE_DEVICES="" cmake --build "$RUNTIME/build-q4_lite" --target strata -j "$(nproc)"
+
+export STRATA_LANG_POLICY_STATE="$RUNTIME/policy-state"
+export STRATA_Q4LP_DIR="$RUNTIME/tables"
+export STRATA_Q4LP_MTHR=2.0
+export STRATA_Q4LP_MARGIN=0.5
+export PYTHONPATH="$RUNTIME/source/terminal:\${PYTHONPATH:-}"
+
+# Optional v0.2.1+ operator knobs (unset by default):
+# export STRATA_DEFAULT_PROFILE=ko-open
+# export STRATA_LANG_TELEMETRY_LOG="$RUNTIME/routing-telemetry.jsonl"`;
     } else if (curTab === 'verify') {
-      txt = `RUNTIME=${q(rt)}\nPORT=${port}\n\n# 1. Verify OFF baseline\nSTRATA_API_KEY="$STRATA_API_KEY" python3 smoke.py --port "$PORT" --disabled\n\n# 2. Enable without restart & verify\npython3 release.py enable --runtime "$RUNTIME"\nSTRATA_API_KEY="$STRATA_API_KEY" python3 smoke.py --port "$PORT"\n\n# 3. Full 15-case adversarial + A/B audit\npython3 benchmarks/live_audit.py --host 127.0.0.1 --port "$PORT" \\\n  --model qwen4-35b-a3b-ud-q8_k_xl --state-file "$RUNTIME/policy-state"`;
+      txt = `RUNTIME=${q(rt)}
+PORT=${port}
+
+# 1. Verify OFF baseline
+STRATA_API_KEY="$STRATA_API_KEY" python3 smoke.py --port "$PORT" --disabled
+
+# 2. Enable without restart & verify
+python3 release.py enable --runtime "$RUNTIME"
+STRATA_API_KEY="$STRATA_API_KEY" python3 smoke.py --port "$PORT"
+
+# 3. Full 15-case adversarial + A/B audit
+python3 benchmarks/live_audit.py --host 127.0.0.1 --port "$PORT" \
+  --model qwen4-35b-a3b-ud-q8_k_xl --state-file "$RUNTIME/policy-state"
+
+# 4. Summarize privacy-safe telemetry (if enabled)
+python3 benchmarks/analyze_telemetry.py --telemetry "$RUNTIME/routing-telemetry.jsonl"`;
     } else {
-      txt = `RUNTIME=${q(rt)}\nPORT=${port}\n\n# Instant zero-restart kill-switch (applies to next request)\npython3 release.py disable --runtime "$RUNTIME"\nSTRATA_API_KEY="$STRATA_API_KEY" python3 smoke.py --port "$PORT" --disabled\n\n# Or restore original strata binary & server.py from backup-pre-q4lp/`;
+      txt = `RUNTIME=${q(rt)}
+PORT=${port}
+
+# Instant zero-restart kill-switch (applies to next request)
+python3 release.py disable --runtime "$RUNTIME"
+STRATA_API_KEY="$STRATA_API_KEY" python3 smoke.py --port "$PORT" --disabled
+
+# Or restore original strata binary & server.py from backup-pre-q4lp/`;
     }
     cmdOut.textContent = txt;
     copyStatus.textContent = '';
@@ -480,7 +557,7 @@ footer .frame { display: flex; justify-content: space-between; gap: 12px; flex-w
       await navigator.clipboard.writeText(cmdOut.textContent);
       copyStatus.textContent = T_COPIED;
     } catch (e) {
-      copyStatus.textContent = 'Select & copy manually.';
+      copyStatus.textContent = T_COPY_FAIL;
     }
   });
   renderCmd();
