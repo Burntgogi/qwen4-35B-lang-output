@@ -15,7 +15,7 @@ import tempfile
 from qwen4_lang_policy import PolicyEngine, VocabPack, patch_strata_01751
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_PROFILES = ("ko", "en", "de", "ru", "ja", "zh-Hans", "zh-Hant")
+DEFAULT_PROFILES = ("ko", "ko-cjk", "en", "de", "ru", "ja", "zh-Hans", "zh-Hant")
 STATE_ENV = "STRATA_LANG_POLICY_STATE"
 DIR_ENV = "STRATA_Q4LP_DIR"
 MTHR_ENV = "STRATA_Q4LP_MTHR"

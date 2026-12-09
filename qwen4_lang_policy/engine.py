@@ -446,6 +446,7 @@ class VisibleStreamGuard:
         self._vis_root: int = 0
 
         self._raw, self._buf, self._ch, self._tool = bytearray(), "", "visible", ""
+        self._typed_vis_hold = ""
         self.emitted_visible, self.emitted_thinking, self.emitted_tools = "", "", []
 
     def _verify_and_advance_visible(self, seg: str, *, final: bool) -> tuple[str, str]:
@@ -500,6 +501,27 @@ class VisibleStreamGuard:
     @staticmethod
     def _hold(text: str, markers: tuple[str, ...]) -> int:
         return max((k for m in markers for k in range(min(len(text), len(m) - 1), 0, -1) if text.endswith(m[:k])), default=0)
+
+    def feed_typed_visible(self, chunk: str) -> str:
+        """Verify already-typed visible content without re-parsing <think>/<tool_call> markers.
+        Returns only the safely verified prefix; any incomplete literal prefix is held until resolved."""
+        if not chunk:
+            return ""
+        vis, self._typed_vis_hold = self._verify_and_advance_visible(self._typed_vis_hold + chunk, final=False)
+        if vis:
+            self.emitted_visible += vis
+        return vis
+
+    def finish_typed_visible(self) -> str:
+        """Flush and verify any held typed-visible suffix at end-of-stream."""
+        if not self._typed_vis_hold:
+            return ""
+        vis, leftover = self._verify_and_advance_visible(self._typed_vis_hold, final=True)
+        self._typed_vis_hold = ""
+        assert not leftover
+        if vis:
+            self.emitted_visible += vis
+        return vis
 
     def feed(self, chunk: bytes | str) -> list[tuple[str, str]]:
         self._raw.extend(chunk.encode() if isinstance(chunk, str) else chunk)

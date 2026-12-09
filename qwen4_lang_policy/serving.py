@@ -100,12 +100,47 @@ _SKIP_PART_TYPES = frozenset(("tool_result", "tool_use", "function_call", "funct
 _TEXT_PART_TYPES = frozenset(("text", "input_text", "output_text"))
 
 
+_SENT_PUNCT_RE = re.compile(r"[。！？!?.,;:\n]")
+
+
 def _extract_quoted_literals(text: str) -> list[str]:
     out: list[str] = []
     for m in _QUOTED_RE.finditer(text):
         lit = next(g for g in m.groups() if g is not None)
         if lit and lit not in out:
             out.append(lit)
+    return out
+
+
+def _extract_bound_preserve_literals(text: str, *, max_items: int = 8) -> list[str]:
+    """Conservatively extract short non-ASCII quoted literals bound near a preserve verb.
+    Excludes JSON keys, ASCII strings, and long dialogue quotes (e.g. Japanese novel dialogue)."""
+    verb_spans = [(m.start(), m.end()) for m in _PRESERVE_RE.finditer(text)]
+    if not verb_spans:
+        return []
+    out: list[str] = []
+    for m in _QUOTED_RE.finditer(text):
+        lit = next(g for g in m.groups() if g is not None)
+        if not lit or len(lit) > 16 or not any(ord(c) > 127 for c in lit):
+            continue
+        # Skip JSON object keys ("key": ...)
+        if text[m.start()] == '"' and text[m.end() : m.end() + 4].lstrip().startswith(":"):
+            continue
+        # Skip dialogue / sentence-like Japanese corner-bracket quotes (「...」 / 『...』)
+        if text[m.start()] in ("「", "『") and (len(lit) > 10 or _SENT_PUNCT_RE.search(lit)):
+            continue
+        # Require proximity to a preserve instruction (within 80 chars, no intervening newline gap)
+        near = any(
+            (vs <= m.start() and m.start() - ve <= 80 and "\n\n" not in text[ve : m.start()])
+            or (m.end() <= vs and vs - m.end() <= 80 and "\n\n" not in text[m.end() : vs])
+            for vs, ve in verb_spans
+        )
+        if not near:
+            continue
+        if lit not in out:
+            out.append(lit)
+            if len(out) >= max_items:
+                break
     return out
 
 
@@ -304,7 +339,8 @@ def _resolve_han_only(text: str) -> tuple[str, str]:
 def resolve_language_plan(req: dict, messages: list[dict], *, operator_enabled: bool, engine_certified: bool,
                           header_target: str | None = None, alias_target: str | None = None,
                           user_preferred_lang: str | None = None, require_protected: bool = False,
-                          tools_present: bool = False, default_profile: str | None = None) -> RequestPolicyPlan:
+                          tools_present: bool = False, default_profile: str | None = None,
+                          available_profiles: frozenset[str] | None = None) -> RequestPolicyPlan:
     for k in [k for k in req if isinstance(k, str) and k.startswith("_strata_lang_")]: req.pop(k, None)
     for bad in ("adapter_path", "lora_path", "head_mask_path", "utf8_table_path"):
         if bad in req: raise ValueError(f"language_policy: client may not specify {bad}")
@@ -373,8 +409,17 @@ def resolve_language_plan(req: dict, messages: list[dict], *, operator_enabled: 
             raise ValueError("multilingual request requires registered profile")
         return RequestPolicyPlan("off", None, None, (), None, True, "multilingual-request", "off/multilingual", wrapper_stripped=cur_wrapped)
 
-    if _PRESERVE_RE.search(cur_unwrapped):
-        for lit in _extract_quoted_literals(cur_unwrapped):
+    # Heuristic literal preservation ONLY on genuinely implicit auto requests
+    # (never on strict/sealed, explicit target/auth, allow_structured, or when client explicitly specifies `preserve`).
+    explicit_preserve = isinstance(lp, dict) and "preserve" in lp
+    if (
+        mode == "auto"
+        and auth is None
+        and not allow_structured
+        and not explicit_preserve
+        and _PRESERVE_RE.search(cur_unwrapped)
+    ):
+        for lit in _extract_bound_preserve_literals(cur_unwrapped):
             if lit not in pres and len(pres) < 32: pres.append(lit)
     pres_t = tuple(pres)
 
@@ -445,6 +490,17 @@ def resolve_language_plan(req: dict, messages: list[dict], *, operator_enabled: 
         if incompatible:
             if mode in ("strict", "sealed") or require_protected:
                 raise ValueError("multilingual human scripts require explicit profile")
+            if (
+                "hang" in seen_non_latn
+                and seen_non_latn <= {"hang", "kana", "han"}
+                and available_profiles is not None
+                and "ko-cjk" in available_profiles
+            ):
+                return RequestPolicyPlan(
+                    "strict", "ko-cjk", "ko-cjk", pres_t, None, True, "multilingual-ko-cjk",
+                    "strict;profile=ko-cjk;tier=open",
+                    use_mthr=False, scripts_seen=scripts_seen_t, wrapper_stripped=any_wrapped,
+                )
             return RequestPolicyPlan(
                 "off", None, None, pres_t, None, True, "multilingual-scripts", "off/multilingual",
                 use_mthr=False, scripts_seen=scripts_seen_t, wrapper_stripped=any_wrapped,

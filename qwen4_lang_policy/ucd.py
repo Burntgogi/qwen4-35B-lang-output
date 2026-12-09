@@ -37,6 +37,7 @@ class ProfileSpec:
 
 PROFILES: dict[str, ProfileSpec] = {
     "ko": ProfileSpec("ko", frozenset(("Hang", "Latn")), allow_cjk_punct=True),
+    "ko-cjk": ProfileSpec("ko-cjk", frozenset(("Hang", "Hani", "Hira", "Kana", "Latn")), allow_cjk_punct=True, allow_kana_base=True),
     **{k: ProfileSpec(k, frozenset(("Latn",))) for k in ("en", "de", "fr", "es", "pl", "vi", "sr-Latn")},
     **{k: ProfileSpec(k, frozenset(("Cyrl", "Latn")), allow_cyrl_base=True) for k in ("ru", "uk", "sr-Cyrl")},
     "ru-strict-script": ProfileSpec("ru-strict-script", frozenset(("Cyrl",)), allow_cyrl_base=True),

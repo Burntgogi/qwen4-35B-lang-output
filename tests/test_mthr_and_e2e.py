@@ -97,7 +97,7 @@ def test_full_5_file_strata_01751_gpu_patch_anchors():
     assert "_q4lp_admit_and_guard(" in patched["terminal/serve/server.py"]
     assert "_strata_lang_allow" in patched["terminal/serve/server.py"]
     assert "<tool_call>" in patched["terminal/serve/server.py"]
-    assert "_qguard.feed(_qp.text)" in patched["terminal/serve/server.py"]
+    assert "_qguard.feed_typed_visible(_qp.text)" in patched["terminal/serve/server.py"]
 
 
 def test_quoted_foreign_literal_preserve_intent():
