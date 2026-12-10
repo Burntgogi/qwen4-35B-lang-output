@@ -530,6 +530,41 @@ def test_stage1_ko_cjk_fallback_blocks_arabic_and_cyrillic_while_allowing_cjk_i1
     assert p_cyrl.profile is None and p_cyrl.header_value == "off/multilingual"
 
 
+def test_mixed_hangul_han_prompt_and_cjk_tool_result_upgrade_to_ko_cjk():
+    """Regressions from real KSAT chinese1-28 & Cassini ja.js (A=原史 B=原始) incidents."""
+    # 1. Single-turn Korean + substantial unquoted Han (>=4) routes to ko-cjk (never bans Han!)
+    msgs_zh = [{
+        "role": "user",
+        "content": "28. 문장 표현이 옳은 것만을 고른 것은?\na. 他一点儿也没喝水。\nb. 我们再等他一点儿吧。",
+    }]
+    p_zh = resolve_language_plan(
+        {}, msgs_zh, operator_enabled=True, engine_certified=True,
+        available_profiles=frozenset(("ko", "ko-cjk")),
+    )
+    assert p_zh.profile == "ko-cjk" and p_zh.use_mthr is False
+
+    # 2. Pure Korean follow-up after tool_result containing kanji codepoint output upgrades to ko-cjk
+    msgs_tool = [
+        {"role": "user", "content": "계속 진행해줘"},
+        {"role": "assistant", "content": "후보를 확인합니다."},
+        {"role": "tool", "content": "A=原史\r\nB=原始\r\nC=原源\r\nD=原古\r\n"},
+        {"role": "user", "content": "왜 멈췄어? 이유 해결해서 계속 진행해봐."},
+    ]
+    p_tool = resolve_language_plan(
+        {}, msgs_tool, operator_enabled=True, engine_certified=True,
+        tools_present=True, available_profiles=frozenset(("ko", "ko-cjk")),
+    )
+    assert p_tool.profile == "ko-cjk" and p_tool.use_mthr is False
+
+    # 3. Korean + Arabic text abstains rather than banning Arabic
+    msgs_arab = [{"role": "user", "content": "아랍어 문장을 해석해줘: هَذَا نَهْرٌ جَمِيلٌ"}]
+    p_arab = resolve_language_plan(
+        {}, msgs_arab, operator_enabled=True, engine_certified=True,
+        available_profiles=frozenset(("ko", "ko-cjk")),
+    )
+    assert p_arab.profile is None and p_arab.header_value == "off/multilingual"
+
+
 def test_stage1_visible_stream_guard_typed_holdback_and_no_char_expansion():
     from qwen4_lang_policy.engine import VisibleStreamGuard, VisibleStreamViolation
 
