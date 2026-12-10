@@ -122,6 +122,7 @@ struct ActiveWindow {
     ToolTokens  tool{};
     ThinkConfig think{};
     std::shared_ptr<const ThinkUtf8Tables> think_tables;
+    uint16_t*   bad_rows_mask = nullptr;  // populated by verify::run/pl_finish BEFORE STRATA_FOLLOW overrides outp
 };
 
 inline uint64_t compute_policy_cache_key(
@@ -644,9 +645,11 @@ inline bool step_channel_state(
         if (tok == think.tokens.close_id) return false;
     }
     if (cur.dfa_state < pol.dfa.num_roots && is_extra_allowed(extra_allow, tok)) {
+        const bool is_vis = is_visible_text_token(pol, tok);
+        if (!is_vis && rem_after < vis_res) return false;
         nxt.dfa_state = 0;
         nxt.chan = CHAN_VIS;
-        if (is_visible_text_token(pol, tok)) nxt.vis_emitted = true;
+        if (is_vis) nxt.vis_emitted = true;
         return true;
     }
     if (!pol.is_allowed(cur.dfa_state, tok, rem_after)) return false;
@@ -678,13 +681,13 @@ inline ActiveWindow preview_window(
     const int32_t* draft_tokens, int T, bool merged, int64_t produced_n, int64_t max_new,
     float mthr_delta = 0.0f, const std::vector<uint32_t>* extra_allow = nullptr,
     float mthr_margin = 0.5f, RequestTelemetry* telemetry = nullptr,
-    ToolTokens tool = {}, ThinkConfig think = {})
+    ToolTokens tool = {}, ThinkConfig think = {}, uint16_t* bad_rows_mask = nullptr)
 {
     sanitize_channel_configs(pol, tool, think);
     std::shared_ptr<const ThinkUtf8Tables> think_tbl =
         think.enabled() ? get_think_utf8_tables(pol, tool, think, extra_allow) : nullptr;
     ActiveWindow w{&pol, {}, {}, {}, {}, {}, {}, mthr_delta, mthr_margin, extra_allow,
-                   compute_policy_cache_key(&pol, extra_allow, tool, think), telemetry, tool, think, think_tbl};
+                   compute_policy_cache_key(&pol, extra_allow, tool, think), telemetry, tool, think, think_tbl, bad_rows_mask};
     w.states.reserve(size_t(T));
     w.chans.reserve(size_t(T));
     w.tool_return_chans.reserve(size_t(T));
@@ -858,7 +861,8 @@ inline void fill_row_mask64(const ActiveWindow& w, size_t row, std::vector<uint6
     const uint32_t vis_res = eff_vis_reserve(w.think, cs.vis_emitted);
     if (at_root && w.extra_allow) {
         for (uint32_t tok : *w.extra_allow) {
-            if (tok < pol.vocab_size) out64[tok >> 6] |= 1ULL << (tok & 63u);
+            if (tok < pol.vocab_size && (is_visible_text_token(pol, tok) || rem >= vis_res))
+                out64[tok >> 6] |= 1ULL << (tok & 63u);
         }
     }
     if (vis_res > 0u) {
@@ -1050,10 +1054,15 @@ inline Status commit_barrier(
     const CompiledPolicy& pol, ChannelState& io, const int32_t* outp, int count,
     int64_t produced_n, int64_t max_new, int64_t& io_partial_pieces,
     const std::vector<uint32_t>* extra_allow = nullptr,
-    ToolTokens tool = {}, ThinkConfig think = {}) noexcept
+    ToolTokens tool = {}, ThinkConfig think = {}, uint16_t bad_rows_mask = 0u) noexcept
 {
     try {
     if (count <= 0 || max_new <= produced_n) return STATUS_BUDGET_EXCEEDED;
+    if (bad_rows_mask != 0u) {
+        for (int i = 0; i < count && i < 16; ++i) {
+            if ((bad_rows_mask >> i) & 1u) return STATUS_REJECTED_COMMIT;
+        }
+    }
     sanitize_channel_configs(pol, tool, think);
     uint32_t rem_before = uint32_t(std::min<int64_t>(max_new - produced_n, 0x7FFFFFFFLL));
     if (!tool.enabled() && !think.enabled() && (!extra_allow || extra_allow->empty())) {

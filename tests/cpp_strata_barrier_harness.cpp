@@ -394,6 +394,28 @@ int main() {
         if (commit_barrier(pol2, cs_v, eos_tok, 1, 1, 8, p_v, &ctrl_ea, ToolTokens{}, think2) != STATUS_REJECTED_COMMIT)
             return fail("EOS allowed before real visible text token");
 
+        // Final reserved visible slot: max_new=2, R_min=1, start in THINK -> </think>, then control extra_allow(5) MUST be blocked!
+        ChannelState cs_fin{0, CHAN_THINK, CHAN_VIS, UTF8_ST_ROOT, false};
+        int64_t p_fin = 0;
+        int32_t close_tok[1] = {8};
+        if (commit_barrier(pol2, cs_fin, close_tok, 1, 0, 2, p_fin, &ctrl_ea, ToolTokens{}, think2) != STATUS_OK || cs_fin.chan != CHAN_VIS)
+            return fail("final-slot THINK close failed");
+        if (commit_barrier(pol2, cs_fin, ctrl_tok, 1, 1, 2, p_fin, &ctrl_ea, ToolTokens{}, think2) != STATUS_REJECTED_COMMIT)
+            return fail("control extra_allow consumed final reserved visible slot");
+        int32_t vis_tok[1] = {1};
+        if (commit_barrier(pol2, cs_fin, vis_tok, 1, 1, 2, p_fin, &ctrl_ea, ToolTokens{}, think2) != STATUS_OK || !cs_fin.vis_emitted)
+            return fail("real visible token on final reserved slot failed");
+
+        // P1-2 STRATA_FOLLOW sentinel overwrite: even if outp[1] was overwritten with valid '한'(1), bad_rows_mask bit 1 rejects!
+        ChannelState cs_sf{0, CHAN_VIS, CHAN_VIS, UTF8_ST_ROOT, false};
+        int64_t p_sf = 0;
+        int32_t ok_pair[2] = {1, 1};
+        if (commit_barrier(pol2, cs_sf, ok_pair, 2, 0, 8, p_sf, nullptr, ToolTokens{}, think2, uint16_t(1u << 1)) != STATUS_REJECTED_COMMIT)
+            return fail("bad_rows_mask sentinel on accepted row 1 was not rejected");
+        // Rejected suffix sentinel on row 2 (count=1 only commits row 0) MUST NOT reject valid row 0!
+        if (commit_barrier(pol2, cs_sf, ok_pair, 1, 0, 8, p_sf, nullptr, ToolTokens{}, think2, uint16_t(1u << 2)) != STATUS_OK)
+            return fail("discarded suffix sentinel on row 2 falsely rejected valid row 0");
+
         // get_normal_byte_bits_u32 MUST clear EOS(4) & control(5..8) and set NORMAL/BYTE(0..3, 9..11)
         auto nb = get_normal_byte_bits_u32(pol2);
         auto nb_bit = [&](uint32_t t) { return ((*nb)[t >> 5] >> (t & 31u)) & 1u; };

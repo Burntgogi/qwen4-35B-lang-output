@@ -236,8 +236,9 @@ def _patch_generate_ver_run(src: str) -> str:
             )
         new_0177_init = (
             "                auto q4lp_run_ver = [&]() -> bool {\n"
+            "                    q4lp_bad_rows = 0u;\n"
             "                    if (!q4lp_active_policy) return ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
-            "                    auto q4lp_w = qwen4::strata_bridge::preview_window(*q4lp_active_policy, q4lp_ch_state, window.data(), T, merged, produced_n, max_new, req_lang_mthr, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, req_lang_margin, &q4lp_tel, q4lp_tool, q4lp_think);\n"
+            "                    auto q4lp_w = qwen4::strata_bridge::preview_window(*q4lp_active_policy, q4lp_ch_state, window.data(), T, merged, produced_n, max_new, req_lang_mthr, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, req_lang_margin, &q4lp_tel, q4lp_tool, q4lp_think, &q4lp_bad_rows);\n"
             "                    qwen4::strata_bridge::WindowScope q4lp_scope(&q4lp_w);\n"
             "                    return ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
             "                };\n"
@@ -253,8 +254,9 @@ def _patch_generate_ver_run(src: str) -> str:
             )
         new_01751 = (
             "                const bool q4lp_run_ok = [&] {\n"
+            "                    q4lp_bad_rows = 0u;\n"
             "                    if (!q4lp_active_policy) return ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
-            "                    auto q4lp_w = qwen4::strata_bridge::preview_window(*q4lp_active_policy, q4lp_ch_state, window.data(), T, merged, produced_n, max_new, req_lang_mthr, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, req_lang_margin, &q4lp_tel, q4lp_tool, q4lp_think);\n"
+            "                    auto q4lp_w = qwen4::strata_bridge::preview_window(*q4lp_active_policy, q4lp_ch_state, window.data(), T, merged, produced_n, max_new, req_lang_mthr, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, req_lang_margin, &q4lp_tel, q4lp_tool, q4lp_think, &q4lp_bad_rows);\n"
             "                    qwen4::strata_bridge::WindowScope q4lp_scope(&q4lp_w);\n"
             "                    return ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
             "                }();\n"
@@ -343,8 +345,9 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "        return false;\n"
                 "    }\n"
                 "    const bool sampled = !sampling_.greedy && sampling_.temperature > 0.0f;\n"
-                "    // Optimistic greedy fast-path is opt-in only so default strict mode always runs GPU non-finite (+inf/NaN) checks.\n"
-                "    const bool q4lp_allow_fast_greedy = std::getenv(\"STRATA_Q4LP_OPTIMISTIC_GREEDY\") != nullptr;\n"
+                "    // Optimistic greedy fast-path is opt-in only (== \"1\") so default strict mode always runs GPU non-finite (+inf/NaN) checks.\n"
+                "    const char* q4lp_fg_env = std::getenv(\"STRATA_Q4LP_OPTIMISTIC_GREEDY\");\n"
+                "    const bool q4lp_allow_fast_greedy = (q4lp_fg_env != nullptr && std::strcmp(q4lp_fg_env, \"1\") == 0);\n"
                 "    const bool q4lp_fast_greedy = q4lp_allow_fast_greedy && q4lp_win != nullptr && !sampled && hist_d_ == nullptr &&\n"
                 "        qwen4::strata_bridge::greedy_fast_path_all_valid(*q4lp_win, (const volatile int32_t*) h_out_, T);\n"
                 "    if (q4lp_win != nullptr && q4lp_win->telemetry != nullptr) {\n"
@@ -402,7 +405,10 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "            return false;\n"
                 "        }\n"
                 "        if (q4lp_win != nullptr) {\n"
-                "            // Only row 0 is guaranteed to be committed; speculative rows t>=1 are verified by commit_barrier over accepted prefix 0..a.\n"
+                "            // Record ALL sentinel rows before any STRATA_FOLLOW override; row 0 fails immediately, t>=1 checked by commit_barrier over accepted prefix 0..a.\n"
+                "            uint16_t q_bad = 0u;\n"
+                "            for (int t = 0; t < T && t < 16; ++t) if (((volatile int32_t*) h_out_)[t] < 0) q_bad |= uint16_t(1u << t);\n"
+                "            if (q4lp_win->bad_rows_mask) *q4lp_win->bad_rows_mask = q_bad;\n"
                 "            const int32_t picked0 = ((volatile int32_t*) h_out_)[0];\n"
                 "            if (picked0 == -2) { err = \"q4lp: non-finite logits in run()\"; return false; }\n"
                 "            if (picked0 < 0) { err = \"q4lp: empty valid support in run()\"; return false; }\n"
@@ -425,7 +431,8 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "            err = \"q4lp: unsupported pl_finish sampling path\";\n"
                 "            return false;\n"
                 "        }\n"
-                "        const bool q4lp_allow_fast_greedy = std::getenv(\"STRATA_Q4LP_OPTIMISTIC_GREEDY\") != nullptr;\n"
+                "        const char* q4lp_fg_env = std::getenv(\"STRATA_Q4LP_OPTIMISTIC_GREEDY\");\n"
+                "        const bool q4lp_allow_fast_greedy = (q4lp_fg_env != nullptr && std::strcmp(q4lp_fg_env, \"1\") == 0);\n"
                 "        const bool q4lp_fast_greedy = q4lp_allow_fast_greedy && !sampled && hist_d_ == nullptr &&\n"
                 "            qwen4::strata_bridge::greedy_fast_path_all_valid(*q4lp_win, (const volatile int32_t*) h_out_, T);\n"
                 "        if (q4lp_win->telemetry != nullptr) {\n"
@@ -463,7 +470,10 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "                err = \"q4lp: GPU sample/guard failed in pl_finish()\";\n"
                 "                return false;\n"
                 "            }\n"
-                "            // Only row 0 is guaranteed to be committed; speculative rows t>=1 are verified by commit_barrier over accepted prefix 0..a.\n"
+                "            // Record ALL sentinel rows before any STRATA_FOLLOW override; row 0 fails immediately, t>=1 checked by commit_barrier over accepted prefix 0..a.\n"
+                "            uint16_t q_bad = 0u;\n"
+                "            for (int t = 0; t < T && t < 16; ++t) if (((volatile int32_t*) h_out_)[t] < 0) q_bad |= uint16_t(1u << t);\n"
+                "            if (q4lp_win->bad_rows_mask) *q4lp_win->bad_rows_mask = q_bad;\n"
                 "            const int32_t picked0 = ((volatile int32_t*) h_out_)[0];\n"
                 "            if (picked0 == -2) { err = \"q4lp: non-finite logits in pl_finish\"; return false; }\n"
                 "            if (picked0 < 0) { err = \"q4lp: empty valid support in pl_finish\"; return false; }\n"
@@ -512,6 +522,7 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "            qwen4::strata_bridge::ToolTokens q4lp_tool{};\n"
                 "            qwen4::strata_bridge::ThinkConfig q4lp_think{};\n"
                 "            bool q4lp_start_in_think = false;\n"
+                "            uint16_t q4lp_bad_rows = 0u;\n"
                 "            qwen4::strata_bridge::RequestTelemetry q4lp_tel;\n"
                 "            if (!req_lang_profile.empty()) {\n"
                 "                if (geni || req_prefill_only || req_bias_present || req_logprobs >= 0 || o.batch ||\n"
@@ -567,8 +578,9 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
             (
                 "                            if (!v.pl_finish(outp.data(), err)) return die(err);",
                 "                            {\n"
+                "                                q4lp_bad_rows = 0u;\n"
                 "                                if (q4lp_active_policy) {\n"
-                "                                    auto q4lp_w = qwen4::strata_bridge::preview_window(*q4lp_active_policy, q4lp_ch_state, A.tok, A.T, false, produced_n, max_new, req_lang_mthr, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, req_lang_margin, &q4lp_tel, q4lp_tool, q4lp_think);\n"
+                "                                    auto q4lp_w = qwen4::strata_bridge::preview_window(*q4lp_active_policy, q4lp_ch_state, A.tok, A.T, false, produced_n, max_new, req_lang_mthr, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, req_lang_margin, &q4lp_tel, q4lp_tool, q4lp_think, &q4lp_bad_rows);\n"
                 "                                    qwen4::strata_bridge::WindowScope q4lp_scope(&q4lp_w);\n"
                 "                                    if (!v.pl_finish(outp.data(), err)) return die(err);\n"
                 "                                } else {\n"
@@ -580,7 +592,7 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "                    if (!V1(A).pl_commit_async(a + 1, err)) return die(err);",
                 "                    if (q4lp_active_policy) {\n"
                 "                        const int q_cnt = (int) std::min<int64_t>(a + 1, max_new - produced_n);\n"
-                "                        if (q_cnt > 0 && qwen4::strata_bridge::commit_barrier(*q4lp_active_policy, q4lp_ch_state, outp.data(), q_cnt, produced_n, max_new, q4lp_partial_pieces, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, q4lp_tool, q4lp_think) != qwen4::policy::STATUS_OK)\n"
+                "                        if (q_cnt > 0 && qwen4::strata_bridge::commit_barrier(*q4lp_active_policy, q4lp_ch_state, outp.data(), q_cnt, produced_n, max_new, q4lp_partial_pieces, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, q4lp_tool, q4lp_think, q4lp_bad_rows) != qwen4::policy::STATUS_OK)\n"
                 "                            return die(\"q4lp: commit barrier rejected token before KV commit\");\n"
                 "                    }\n"
                 "                    if (!V1(A).pl_commit_async(a + 1, err)) return die(err);",
@@ -590,7 +602,8 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "                if (q4lp_active_policy) {\n"
                 "                    const int q_first = merged ? a : 0;\n"
                 "                    const int q_cnt = (int) std::min<int64_t>(a - q_first + 1, max_new - produced_n);\n"
-                "                    if (q_cnt > 0 && qwen4::strata_bridge::commit_barrier(*q4lp_active_policy, q4lp_ch_state, outv.data() + q_first, q_cnt, produced_n, max_new, q4lp_partial_pieces, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, q4lp_tool, q4lp_think) != qwen4::policy::STATUS_OK) {\n"
+                "                    const uint16_t q_bad_slice = (q_first >= 0 && q_first < 16) ? uint16_t(q4lp_bad_rows >> q_first) : 0u;\n"
+                "                    if (q_cnt > 0 && qwen4::strata_bridge::commit_barrier(*q4lp_active_policy, q4lp_ch_state, outv.data() + q_first, q_cnt, produced_n, max_new, q4lp_partial_pieces, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, q4lp_tool, q4lp_think, q_bad_slice) != qwen4::policy::STATUS_OK) {\n"
                 "                        if (adapt_thr.joinable()) adapt_thr.join();\n"
                 "                        std::printf(\"ERR q4lp: commit barrier rejected token before ver.commit\\n\");\n"
                 "                        return 1;\n"
@@ -756,8 +769,8 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "                    if int(_pid) == _tho:\n"
                 "                        _start_in_think = True\n"
                 "                        break\n"
-                "                _cfg_min_vis = int(os.environ.get(\"STRATA_Q4LP_THINK_MIN_VIS\", \"1\"))\n"
-                "                _min_vis = max(0, _cfg_min_vis) if (max_new is None or int(max_new) >= max(2, _cfg_min_vis + 1)) else 0\n"
+                "                _cfg_min_vis = max(0, int(os.environ.get(\"STRATA_Q4LP_THINK_MIN_VIS\", \"1\")))\n"
+                "                _min_vis = _cfg_min_vis if max_new is None else min(_cfg_min_vis, max(0, int(max_new) - 1))\n"
                 "                _allow_tool = 1 if os.environ.get(\"STRATA_Q4LP_THINK_ALLOW_TOOL\", \"0\") == \"1\" else 0\n"
                 "                _allow_eos = 1 if os.environ.get(\"STRATA_Q4LP_THINK_ALLOW_EOS\", \"0\") == \"1\" else 0\n"
                 "                sampling = {**sampling, \"_strata_lang_think\": f\"{_tho},{_thc},{1 if _start_in_think else 0},{_min_vis},{_allow_tool},{_allow_eos}\"}\n"
@@ -871,7 +884,8 @@ bool q4lp_mask_head_logits_gpu(
     }
 
     // Upload L2-resident root bitsets (<=124 KiB) + target script bits (31 KiB) + normal_byte bits (31 KiB) ONCE per policy key!
-    if (c.cached_policy_key != policy_cache_key) {
+    const bool want_nbbits = (host_normal_byte_bits_u32 != nullptr);
+    if (c.cached_policy_key != policy_cache_key || c.has_nbbits != want_nbbits) {
         const size_t row_bytes = (size_t) bit_words_u32 * sizeof(uint32_t);
         if (cudaMemcpyAsync(c.d_roots, host_root_masks_u32, (size_t) root_count * row_bytes, cudaMemcpyHostToDevice, cs) != cudaSuccess)
             return false;

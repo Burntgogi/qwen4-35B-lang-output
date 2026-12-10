@@ -176,7 +176,8 @@ __global__ void q4lp_mthr_boost_kernel(
             const int v = (w << 5) + b;
             if (v < n_vocab) {
                 const float val = l[v];
-                if (!isnan(val) && !isinf(val)) l[v] = val + mthr_delta;
+                constexpr float kFmax = 3.402823466e+38f;
+                if (!isnan(val) && !isinf(val)) l[v] = (val > kFmax - mthr_delta) ? kFmax : (val + mthr_delta);
             }
         }
     }
@@ -366,7 +367,8 @@ __global__ void q4lp_mthr_boost_indexed_kernel(
             const int v = (w << 5) + b;
             if (v < n_vocab) {
                 const float val = l[v];
-                if (!isnan(val) && !isinf(val)) l[v] = val + mthr_delta;
+                constexpr float kFmax = 3.402823466e+38f;
+                if (!isnan(val) && !isinf(val)) l[v] = (val > kFmax - mthr_delta) ? kFmax : (val + mthr_delta);
             }
         }
     }
