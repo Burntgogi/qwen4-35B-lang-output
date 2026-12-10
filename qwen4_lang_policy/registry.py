@@ -299,7 +299,8 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "                               uint64_t policy_cache_key, const uint32_t* host_root_masks_u32, int root_count,\n"
                 "                               const uint32_t* host_target_bits_u32, const int* row_slots,\n"
                 "                               const uint32_t* host_custom_masks_u32, int n_custom_rows,\n"
-                "                               float mthr_delta, float mthr_margin, uint16_t no_mthr_mask, void* stream);\n"
+                "                               float mthr_delta, float mthr_margin, uint16_t no_mthr_mask, void* stream,\n"
+                "                               const uint32_t* host_normal_byte_bits_u32 = nullptr);\n"
                 "bool q4lp_sentinel_guard_and_reset_gpu(int* out, int n_tokens, float mthr_delta, float mthr_margin, uint16_t no_mthr_mask, void* stream);\n"
                 "void q4lp_read_and_reset_gpu_telemetry(uint64_t* forbid_top1_blocked, uint64_t* mthr_triggered);",
             ),
@@ -342,7 +343,9 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "        return false;\n"
                 "    }\n"
                 "    const bool sampled = !sampling_.greedy && sampling_.temperature > 0.0f;\n"
-                "    const bool q4lp_fast_greedy = q4lp_win != nullptr && !sampled && hist_d_ == nullptr &&\n"
+                "    // Optimistic greedy fast-path is opt-in only so default strict mode always runs GPU non-finite (+inf/NaN) checks.\n"
+                "    const bool q4lp_allow_fast_greedy = std::getenv(\"STRATA_Q4LP_OPTIMISTIC_GREEDY\") != nullptr;\n"
+                "    const bool q4lp_fast_greedy = q4lp_allow_fast_greedy && q4lp_win != nullptr && !sampled && hist_d_ == nullptr &&\n"
                 "        qwen4::strata_bridge::greedy_fast_path_all_valid(*q4lp_win, (const volatile int32_t*) h_out_, T);\n"
                 "    if (q4lp_win != nullptr && q4lp_win->telemetry != nullptr) {\n"
                 "        q4lp_win->telemetry->rows += (uint64_t) T;\n"
@@ -357,6 +360,7 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "    }\n"
                 "    uint16_t q4lp_no_mthr_mask = 0u;\n"
                 "    std::shared_ptr<const std::vector<uint32_t>> q4lp_roots_keep;\n"
+                "    std::shared_ptr<const std::vector<uint32_t>> q4lp_nb_keep;\n"
                 "    if (head_sampling_ && (sampled || hist_d_ != nullptr || sampling_.logit_bias != nullptr || (q4lp_win != nullptr && !q4lp_fast_greedy))) {\n"
                 "        ensure_full_logits(T, false);\n"
                 "        ensure_head_logits(T);\n"
@@ -369,9 +373,10 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "            int q_ncustom = 0;\n"
                 "            qwen4::strata_bridge::prepare_window_slots(*q4lp_win, q_slots, q_custom, q_ncustom, q4lp_no_mthr_mask);\n"
                 "            q4lp_roots_keep = qwen4::strata_bridge::get_root_full_masks_u32(*q4lp_win->policy, q4lp_win->extra_allow, q4lp_win->tool, q4lp_win->think);\n"
+                "            q4lp_nb_keep = qwen4::strata_bridge::get_normal_byte_bits_u32(*q4lp_win->policy);\n"
                 "            const int q_w32 = (int) (q4lp_win->policy->bit_words * 2);\n"
                 "            const auto* q_tbits = reinterpret_cast<const uint32_t*>(q4lp_win->policy->target_script_bits.data());\n"
-                "            if (!q4lp_mask_head_logits_gpu(head_logits_, T, (int) n_vocab_, q_w32, q4lp_win->policy_cache_key, q4lp_roots_keep->data(), (int) q4lp_win->policy->dfa.num_roots, q_tbits, q_slots, q_custom.empty() ? nullptr : q_custom.data(), q_ncustom, q4lp_win->mthr_delta, q4lp_win->mthr_margin, q4lp_no_mthr_mask, cs_)) {\n"
+                "            if (!q4lp_mask_head_logits_gpu(head_logits_, T, (int) n_vocab_, q_w32, q4lp_win->policy_cache_key, q4lp_roots_keep->data(), (int) q4lp_win->policy->dfa.num_roots, q_tbits, q_slots, q_custom.empty() ? nullptr : q_custom.data(), q_ncustom, q4lp_win->mthr_delta, q4lp_win->mthr_margin, q4lp_no_mthr_mask, cs_, q4lp_nb_keep->data())) {\n"
                 "                err = \"q4lp: GPU mask launch failed in run()\";\n"
                 "                return false;\n"
                 "            }\n"
@@ -397,11 +402,10 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "            return false;\n"
                 "        }\n"
                 "        if (q4lp_win != nullptr) {\n"
-                "            for (int t = 0; t < T; ++t) {\n"
-                "                const int32_t picked = ((volatile int32_t*) h_out_)[t];\n"
-                "                if (picked == -2) { err = \"q4lp: non-finite logits in run()\"; return false; }\n"
-                "                if (picked < 0) { err = \"q4lp: empty valid support in run()\"; return false; }\n"
-                "            }\n"
+                "            // Only row 0 is guaranteed to be committed; speculative rows t>=1 are verified by commit_barrier over accepted prefix 0..a.\n"
+                "            const int32_t picked0 = ((volatile int32_t*) h_out_)[0];\n"
+                "            if (picked0 == -2) { err = \"q4lp: non-finite logits in run()\"; return false; }\n"
+                "            if (picked0 < 0) { err = \"q4lp: empty valid support in run()\"; return false; }\n"
                 "        }",
             ),
             (
@@ -421,7 +425,8 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "            err = \"q4lp: unsupported pl_finish sampling path\";\n"
                 "            return false;\n"
                 "        }\n"
-                "        const bool q4lp_fast_greedy = !sampled && hist_d_ == nullptr &&\n"
+                "        const bool q4lp_allow_fast_greedy = std::getenv(\"STRATA_Q4LP_OPTIMISTIC_GREEDY\") != nullptr;\n"
+                "        const bool q4lp_fast_greedy = q4lp_allow_fast_greedy && !sampled && hist_d_ == nullptr &&\n"
                 "            qwen4::strata_bridge::greedy_fast_path_all_valid(*q4lp_win, (const volatile int32_t*) h_out_, T);\n"
                 "        if (q4lp_win->telemetry != nullptr) {\n"
                 "            q4lp_win->telemetry->rows += (uint64_t) T;\n"
@@ -446,9 +451,10 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "            uint16_t q_no_mthr = 0u;\n"
                 "            qwen4::strata_bridge::prepare_window_slots(*q4lp_win, q_slots, q_custom, q_ncustom, q_no_mthr);\n"
                 "            auto q_roots = qwen4::strata_bridge::get_root_full_masks_u32(*q4lp_win->policy, q4lp_win->extra_allow, q4lp_win->tool, q4lp_win->think);\n"
+                "            auto q_nb = qwen4::strata_bridge::get_normal_byte_bits_u32(*q4lp_win->policy);\n"
                 "            const int q_w32 = (int) (q4lp_win->policy->bit_words * 2);\n"
                 "            const auto* q_tbits = reinterpret_cast<const uint32_t*>(q4lp_win->policy->target_script_bits.data());\n"
-                "            if (!q4lp_mask_head_logits_gpu(head_logits_, T, (int) n_vocab_, q_w32, q4lp_win->policy_cache_key, q_roots->data(), (int) q4lp_win->policy->dfa.num_roots, q_tbits, q_slots, q_custom.empty() ? nullptr : q_custom.data(), q_ncustom, q4lp_win->mthr_delta, q4lp_win->mthr_margin, q_no_mthr, cs_)) {\n"
+                "            if (!q4lp_mask_head_logits_gpu(head_logits_, T, (int) n_vocab_, q_w32, q4lp_win->policy_cache_key, q_roots->data(), (int) q4lp_win->policy->dfa.num_roots, q_tbits, q_slots, q_custom.empty() ? nullptr : q_custom.data(), q_ncustom, q4lp_win->mthr_delta, q4lp_win->mthr_margin, q_no_mthr, cs_, q_nb->data())) {\n"
                 "                err = \"q4lp: GPU mask launch failed in pl_finish()\";\n"
                 "                return false;\n"
                 "            }\n"
@@ -457,11 +463,10 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "                err = \"q4lp: GPU sample/guard failed in pl_finish()\";\n"
                 "                return false;\n"
                 "            }\n"
-                "            for (int t = 0; t < T; ++t) {\n"
-                "                const int32_t picked = ((volatile int32_t*) h_out_)[t];\n"
-                "                if (picked == -2) { err = \"q4lp: non-finite logits in pl_finish\"; return false; }\n"
-                "                if (picked < 0) { err = \"q4lp: empty valid support in pl_finish\"; return false; }\n"
-                "            }\n"
+                "            // Only row 0 is guaranteed to be committed; speculative rows t>=1 are verified by commit_barrier over accepted prefix 0..a.\n"
+                "            const int32_t picked0 = ((volatile int32_t*) h_out_)[0];\n"
+                "            if (picked0 == -2) { err = \"q4lp: non-finite logits in pl_finish\"; return false; }\n"
+                "            if (picked0 < 0) { err = \"q4lp: empty valid support in pl_finish\"; return false; }\n"
                 "        }\n"
                 "    } else if (head_sampling_ && (sampled || hist_d_ != nullptr || sampling_.logit_bias != nullptr)) {\n"
                 "        ensure_full_logits(T, false);   // run()'s host-side sampling, Philox(seed, pos0 + t)\n"
@@ -541,11 +546,23 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "                        q4lp_extra_allow.push_back(q4lp_think.tokens.open_id);\n"
                 "                        std::sort(q4lp_extra_allow.begin(), q4lp_extra_allow.end());\n"
                 "                    }\n"
-                "                    if (q4lp_start_in_think) q4lp_ch_state.chan = qwen4::strata_bridge::CHAN_THINK;\n"
                 "                }\n"
                 "            }\n"
                 "            std::string emb_path;\n"
                 "            if (geni && endp != nullptr) {",
+            ),
+            (
+                "            const int64_t n = (int64_t) ids.size();",
+                "            const int64_t n = (int64_t) ids.size();\n"
+                "            if (q4lp_active_policy && q4lp_think.enabled()) {\n"
+                "                // Engine-side single source of truth on EVERY generation pass (including reasoning-budget wrap-up 2nd pass!):\n"
+                "                q4lp_ch_state = qwen4::strata_bridge::ChannelState{};\n"
+                "                q4lp_ch_state.chan = qwen4::strata_bridge::detect_prompt_think(ids.data(), ids.size(), q4lp_think)\n"
+                "                    ? qwen4::strata_bridge::CHAN_THINK : qwen4::strata_bridge::CHAN_VIS;\n"
+                "                if (q4lp_ch_state.chan == qwen4::strata_bridge::CHAN_THINK && max_new < (int64_t) q4lp_think.min_vis_reserve + 1) {\n"
+                "                    q4lp_think.min_vis_reserve = (max_new > 1) ? (uint32_t) (max_new - 1) : 0u;\n"
+                "                }\n"
+                "            }",
             ),
             (
                 "                            if (!v.pl_finish(outp.data(), err)) return die(err);",
@@ -739,8 +756,11 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "                    if int(_pid) == _tho:\n"
                 "                        _start_in_think = True\n"
                 "                        break\n"
-                "                _min_vis = 1 if (max_new is None or int(max_new) >= 2) else 0\n"
-                "                sampling = {**sampling, \"_strata_lang_think\": f\"{_tho},{_thc},{1 if _start_in_think else 0},{_min_vis},0,0\"}\n"
+                "                _cfg_min_vis = int(os.environ.get(\"STRATA_Q4LP_THINK_MIN_VIS\", \"1\"))\n"
+                "                _min_vis = max(0, _cfg_min_vis) if (max_new is None or int(max_new) >= max(2, _cfg_min_vis + 1)) else 0\n"
+                "                _allow_tool = 1 if os.environ.get(\"STRATA_Q4LP_THINK_ALLOW_TOOL\", \"0\") == \"1\" else 0\n"
+                "                _allow_eos = 1 if os.environ.get(\"STRATA_Q4LP_THINK_ALLOW_EOS\", \"0\") == \"1\" else 0\n"
+                "                sampling = {**sampling, \"_strata_lang_think\": f\"{_tho},{_thc},{1 if _start_in_think else 0},{_min_vis},{_allow_tool},{_allow_eos}\"}\n"
                 "            _qguard = sampling.get(\"_strata_lang_guard\") if isinstance(sampling, dict) else None\n"
                 "            _qlast_content_ev = None\n"
                 "            for _qk, _qp in self._run(ids, thinking, tools, max_new, sampling, cancel, force, declared_only, deferred):\n"
@@ -798,11 +818,13 @@ struct Q4lpDevCache {
     uint32_t* d_roots = nullptr;
     uint32_t* d_scratch = nullptr;
     uint32_t* d_tbits = nullptr;
+    uint32_t* d_nbbits = nullptr;
     int* d_stats = nullptr;                    // [4 * 16]: nf, hv, max_v, max_f (auto-reset on GPU!)
     unsigned long long* d_telemetry = nullptr; // [2]: forbid_top1_blocked, mthr_triggered
     uint32_t* h_pin_scratch = nullptr;
     int cap_words32 = 0;
     uint64_t cached_policy_key = 0;
+    bool has_nbbits = false;
     bool stats_ready = false;
 };
 
@@ -813,7 +835,8 @@ bool q4lp_mask_head_logits_gpu(
     uint64_t policy_cache_key, const uint32_t* host_root_masks_u32, int root_count,
     const uint32_t* host_target_bits_u32, const int* row_slots,
     const uint32_t* host_custom_masks_u32, int n_custom_rows,
-    float mthr_delta, float mthr_margin, uint16_t no_mthr_mask, void* stream)
+    float mthr_delta, float mthr_margin, uint16_t no_mthr_mask, void* stream,
+    const uint32_t* host_normal_byte_bits_u32)
 {
     if (!head_logits || !policy_cache_key || !host_root_masks_u32 || !row_slots ||
         n_tokens <= 0 || n_tokens > 16 || n_vocab <= 0 || bit_words_u32 <= 0 ||
@@ -828,6 +851,7 @@ bool q4lp_mask_head_logits_gpu(
         if (c.d_roots) cudaFree(c.d_roots);
         if (c.d_scratch) cudaFree(c.d_scratch);
         if (c.d_tbits) cudaFree(c.d_tbits);
+        if (c.d_nbbits) cudaFree(c.d_nbbits);
         if (c.d_stats) cudaFree(c.d_stats);
         if (c.d_telemetry) cudaFree(c.d_telemetry);
         if (c.h_pin_scratch) cudaFreeHost(c.h_pin_scratch);
@@ -836,6 +860,7 @@ bool q4lp_mask_head_logits_gpu(
         if (cudaMalloc((void**) &c.d_roots, 4 * row_bytes) != cudaSuccess ||
             cudaMalloc((void**) &c.d_scratch, 16 * row_bytes) != cudaSuccess ||
             cudaMalloc((void**) &c.d_tbits, row_bytes) != cudaSuccess ||
+            cudaMalloc((void**) &c.d_nbbits, row_bytes) != cudaSuccess ||
             cudaMalloc((void**) &c.d_stats, 64 * sizeof(int)) != cudaSuccess ||
             cudaMalloc((void**) &c.d_telemetry, 2 * sizeof(unsigned long long)) != cudaSuccess ||
             cudaMemsetAsync(c.d_telemetry, 0, 2 * sizeof(unsigned long long), cs) != cudaSuccess ||
@@ -845,7 +870,7 @@ bool q4lp_mask_head_logits_gpu(
         c.cap_words32 = bit_words_u32;
     }
 
-    // Upload L2-resident root bitsets (<=124 KiB) + target script bits (31 KiB) ONCE per (policy, extra_allow) key!
+    // Upload L2-resident root bitsets (<=124 KiB) + target script bits (31 KiB) + normal_byte bits (31 KiB) ONCE per policy key!
     if (c.cached_policy_key != policy_cache_key) {
         const size_t row_bytes = (size_t) bit_words_u32 * sizeof(uint32_t);
         if (cudaMemcpyAsync(c.d_roots, host_root_masks_u32, (size_t) root_count * row_bytes, cudaMemcpyHostToDevice, cs) != cudaSuccess)
@@ -853,6 +878,13 @@ bool q4lp_mask_head_logits_gpu(
         if (host_target_bits_u32) {
             if (cudaMemcpyAsync(c.d_tbits, host_target_bits_u32, row_bytes, cudaMemcpyHostToDevice, cs) != cudaSuccess)
                 return false;
+        }
+        if (host_normal_byte_bits_u32) {
+            if (cudaMemcpyAsync(c.d_nbbits, host_normal_byte_bits_u32, row_bytes, cudaMemcpyHostToDevice, cs) != cudaSuccess)
+                return false;
+            c.has_nbbits = true;
+        } else {
+            c.has_nbbits = false;
         }
         c.cached_policy_key = policy_cache_key;
     }
@@ -894,7 +926,8 @@ bool q4lp_mask_head_logits_gpu(
     const dim3 grid(61, (unsigned) n_tokens);
     q4lp_gpu::q4lp_mask_and_stats_indexed_kernel<<<grid, 256, 0, cs>>>(
         head_logits, n_vocab, bit_words_u32, c.d_roots, c.d_scratch, slots,
-        c.d_stats, c.d_stats + 16, c.d_stats + 32, c.d_stats + 48);
+        c.d_stats, c.d_stats + 16, c.d_stats + 32, c.d_stats + 48,
+        c.has_nbbits ? c.d_nbbits : nullptr);
     if (mthr_delta > 0.0f && host_target_bits_u32) {
         q4lp_gpu::q4lp_mthr_boost_indexed_kernel<<<dim3(32, (unsigned) n_tokens), 256, 0, cs>>>(
             head_logits, n_vocab, bit_words_u32, c.d_roots, c.d_scratch, slots,

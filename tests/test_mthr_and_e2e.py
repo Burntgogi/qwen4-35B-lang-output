@@ -319,6 +319,7 @@ def _make_synthetic_strata_tree(root: Path, *, mode: str) -> None:
         "                    else if (key == \"pen_from\") req_pen_from = std::atoll(tok.c_str() + eq + 1);\n"
         "            std::string emb_path;\n"
         "            if (geni && endp != nullptr) {}\n"
+        "            const int64_t n = (int64_t) ids.size();\n"
         "                            if (!v.pl_finish(outp.data(), err)) return die(err);\n"
         "                    if (!V1(A).pl_commit_async(a + 1, err)) return die(err);\n"
         + ver_block

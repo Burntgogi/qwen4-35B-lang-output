@@ -222,17 +222,50 @@ inline bool parse_lang_think(
 }
 
 // Engine-side single source of truth: scan rendered prompt tokens for an unclosed <think>.
+template <typename TokT>
 inline bool detect_prompt_think(
-    const int32_t* prompt_tokens, size_t n_tokens, const ThinkConfig& think) noexcept
+    const TokT* prompt_tokens, size_t n_tokens, const ThinkConfig& think) noexcept
 {
     if (!think.enabled() || !prompt_tokens || n_tokens == 0) return false;
     for (size_t i = n_tokens; i > 0; --i) {
-        const int32_t t = prompt_tokens[i - 1];
+        const TokT t = prompt_tokens[i - 1];
         if (t < 0) continue;
-        if (uint32_t(t) == think.tokens.close_id) return false;
-        if (uint32_t(t) == think.tokens.open_id) return true;
+        const uint64_t ut = static_cast<uint64_t>(t);
+        if (ut == think.tokens.close_id) return false;
+        if (ut == think.tokens.open_id) return true;
     }
     return false;
+}
+
+inline bool is_visible_text_token(const CompiledPolicy& pol, uint32_t tok) noexcept {
+    if (tok >= pol.vocab_size) return false;
+    const uint8_t tt = pol.tok_types[tok];
+    return (tt == 1 || tt == 6) && (pol.tok_offsets[tok + 1] > pol.tok_offsets[tok]);
+}
+
+// Thread-safe shared-ownership NORMAL/BYTE non-empty token bitset [bit_words*2] for exact CPU/CUDA MTHR parity.
+inline std::shared_ptr<const std::vector<uint32_t>> get_normal_byte_bits_u32(const CompiledPolicy& pol) {
+    const uint64_t key = 14695981039346656037ULL ^ reinterpret_cast<uintptr_t>(&pol);
+    static std::mutex mu;
+    static std::unordered_map<uint64_t, std::shared_ptr<const std::vector<uint32_t>>> cache;
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        if (auto it = cache.find(key); it != cache.end()) return it->second;
+    }
+    const size_t words64 = pol.bit_words;
+    const size_t words32 = words64 * 2;
+    std::vector<uint64_t> tmp64(words64, 0ULL);
+    for (uint32_t t = 0; t < pol.vocab_size; ++t) {
+        if (is_visible_text_token(pol, t))
+            tmp64[t >> 6] |= 1ULL << (t & 63u);
+    }
+    auto bits = std::make_shared<std::vector<uint32_t>>(words32, 0u);
+    std::memcpy(bits->data(), tmp64.data(), words32 * sizeof(uint32_t));
+    std::lock_guard<std::mutex> lk(mu);
+    if (auto it = cache.find(key); it != cache.end()) return it->second;
+    if (cache.size() >= 64) cache.clear();
+    cache.emplace(key, bits);
+    return bits;
 }
 
 inline bool is_extra_allowed(const std::vector<uint32_t>* extra_allow, uint32_t tok) noexcept {
@@ -613,7 +646,7 @@ inline bool step_channel_state(
     if (cur.dfa_state < pol.dfa.num_roots && is_extra_allowed(extra_allow, tok)) {
         nxt.dfa_state = 0;
         nxt.chan = CHAN_VIS;
-        nxt.vis_emitted = true;
+        if (is_visible_text_token(pol, tok)) nxt.vis_emitted = true;
         return true;
     }
     if (!pol.is_allowed(cur.dfa_state, tok, rem_after)) return false;
@@ -621,7 +654,7 @@ inline bool step_channel_state(
     if (dfa_nxt == INVALID_STATE || pol.closing_distance[dfa_nxt] > rem_after) return false;
     nxt.dfa_state = dfa_nxt;
     nxt.chan = CHAN_VIS;
-    nxt.vis_emitted = true;
+    if (is_visible_text_token(pol, tok)) nxt.vis_emitted = true;
     return true;
 }
 

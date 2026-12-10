@@ -215,7 +215,8 @@ __global__ void q4lp_mask_and_stats_indexed_kernel(
     int* __restrict__ row_nonfinite,
     int* __restrict__ row_has_valid,
     int* __restrict__ row_max_valid_ord,
-    int* __restrict__ row_max_forbid_ord)
+    int* __restrict__ row_max_forbid_ord,
+    const uint32_t* __restrict__ normal_byte_bits = nullptr)
 {
     const int row = blockIdx.y;
     const int tid = blockIdx.x * blockDim.x + threadIdx.x;
@@ -231,7 +232,7 @@ __global__ void q4lp_mask_and_stats_indexed_kernel(
     float local_mv = ninf;
     float local_mf = ninf;
 
-    auto process_lane = [&](float val, bool ok, float* dst) {
+    auto process_lane = [&](float val, bool ok, bool is_nb, float* dst) {
         if (ok) {
             if (isnan(val) || (isinf(val) && val > 0.0f)) local_nf = 1;
             else if (!isinf(val)) {
@@ -239,7 +240,7 @@ __global__ void q4lp_mask_and_stats_indexed_kernel(
                 if (val > local_mv) local_mv = val;
             }
         } else {
-            if (!isnan(val) && !isinf(val) && val > local_mf) local_mf = val;
+            if (is_nb && !isnan(val) && !isinf(val) && val > local_mf) local_mf = val;
             *dst = ninf;
         }
     };
@@ -251,6 +252,7 @@ __global__ void q4lp_mask_and_stats_indexed_kernel(
         for (int q = tid; q < n_vec4; q += stride) {
             const int v = q << 2;
             const uint32_t m4 = (mask[v >> 5] >> (v & 31)) & 0xFu;
+            const uint32_t nb4 = normal_byte_bits ? ((normal_byte_bits[v >> 5] >> (v & 31)) & 0xFu) : 0xFu;
             const float4 val = l4[q];
             if (m4 == 0xFu) {
                 const float arr[4] = {val.x, val.y, val.z, val.w};
@@ -264,28 +266,34 @@ __global__ void q4lp_mask_and_stats_indexed_kernel(
                     }
                 }
             } else if (m4 == 0u) {
-                const float arr[4] = {val.x, val.y, val.z, val.w};
-                #pragma unroll
-                for (int k = 0; k < 4; ++k) {
-                    const float x = arr[k];
-                    if (!isnan(x) && !isinf(x) && x > local_mf) local_mf = x;
+                if (nb4) {
+                    const float arr[4] = {val.x, val.y, val.z, val.w};
+                    #pragma unroll
+                    for (int k = 0; k < 4; ++k) {
+                        if ((nb4 >> k) & 1u) {
+                            const float x = arr[k];
+                            if (!isnan(x) && !isinf(x) && x > local_mf) local_mf = x;
+                        }
+                    }
                 }
                 reinterpret_cast<float4*>(l)[q] = make_float4(ninf, ninf, ninf, ninf);
             } else {
-                process_lane(val.x, (m4 & 1u) != 0u, l + v);
-                process_lane(val.y, (m4 & 2u) != 0u, l + v + 1);
-                process_lane(val.z, (m4 & 4u) != 0u, l + v + 2);
-                process_lane(val.w, (m4 & 8u) != 0u, l + v + 3);
+                process_lane(val.x, (m4 & 1u) != 0u, (nb4 & 1u) != 0u, l + v);
+                process_lane(val.y, (m4 & 2u) != 0u, (nb4 & 2u) != 0u, l + v + 1);
+                process_lane(val.z, (m4 & 4u) != 0u, (nb4 & 4u) != 0u, l + v + 2);
+                process_lane(val.w, (m4 & 8u) != 0u, (nb4 & 8u) != 0u, l + v + 3);
             }
         }
         for (int v = (n_vec4 << 2) + tid; v < n_vocab; v += stride) {
             const bool ok = ((mask[v >> 5] >> (v & 31)) & 1u) != 0u;
-            process_lane(l[v], ok, l + v);
+            const bool is_nb = !normal_byte_bits || (((normal_byte_bits[v >> 5] >> (v & 31)) & 1u) != 0u);
+            process_lane(l[v], ok, is_nb, l + v);
         }
     } else {
         for (int v = tid; v < n_vocab; v += stride) {
             const bool ok = ((mask[v >> 5] >> (v & 31)) & 1u) != 0u;
-            process_lane(l[v], ok, l + v);
+            const bool is_nb = !normal_byte_bits || (((normal_byte_bits[v >> 5] >> (v & 31)) & 1u) != 0u);
+            process_lane(l[v], ok, is_nb, l + v);
         }
     }
 

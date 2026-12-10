@@ -376,6 +376,33 @@ int main() {
         if (thread_err) return fail("concurrent cache stress failed");
     }
 
-    std::printf("PASS: cpp_strata_barrier_harness (VIS + CH_TOOL + CHAN_THINK 5-invariants + DFlash2 bit-exact + 8-thread cache)\n");
+    // Case P: Regression checks for P1-1 (int64_t multi-pass detect_prompt_think), P1-6 (control extra_allow != vis_emitted), P1-7 (normal_byte_bits excludes EOS/control)
+    {
+        int64_t pass1_ids[3] = {1, 7, 0};          // ends inside <think> -> CHAN_THINK
+        int64_t pass2_ids[5] = {1, 7, 0, 2, 8};    // wrap-up appended </think> -> CHAN_VIS!
+        if (!detect_prompt_think(pass1_ids, 3, think2) || detect_prompt_think(pass2_ids, 5, think2))
+            return fail("multi-pass int64_t detect_prompt_think mismatch");
+
+        // Non-visible control token in extra_allow (e.g. token 5 when tool is disabled) MUST NOT satisfy R_min=1 visible obligation!
+        ChannelState cs_v{0, CHAN_VIS, CHAN_VIS, UTF8_ST_ROOT, false};
+        int64_t p_v = 0;
+        std::vector<uint32_t> ctrl_ea = {5};
+        int32_t ctrl_tok[1] = {5};
+        if (commit_barrier(pol2, cs_v, ctrl_tok, 1, 0, 8, p_v, &ctrl_ea, ToolTokens{}, think2) != STATUS_OK || cs_v.vis_emitted)
+            return fail("non-visible control extra_allow erroneously set vis_emitted=true");
+        int32_t eos_tok[1] = {4};
+        if (commit_barrier(pol2, cs_v, eos_tok, 1, 1, 8, p_v, &ctrl_ea, ToolTokens{}, think2) != STATUS_REJECTED_COMMIT)
+            return fail("EOS allowed before real visible text token");
+
+        // get_normal_byte_bits_u32 MUST clear EOS(4) & control(5..8) and set NORMAL/BYTE(0..3, 9..11)
+        auto nb = get_normal_byte_bits_u32(pol2);
+        auto nb_bit = [&](uint32_t t) { return ((*nb)[t >> 5] >> (t & 31u)) & 1u; };
+        if (nb_bit(4) != 0u || nb_bit(5) != 0u || nb_bit(6) != 0u || nb_bit(7) != 0u || nb_bit(8) != 0u)
+            return fail("normal_byte_bits included EOS or control tokens");
+        if (nb_bit(0) != 1u || nb_bit(1) != 1u || nb_bit(2) != 1u || nb_bit(9) != 1u)
+            return fail("normal_byte_bits missed NORMAL or BYTE tokens");
+    }
+
+    std::printf("PASS: cpp_strata_barrier_harness (VIS + CH_TOOL + CHAN_THINK 5-invariants + DFlash2 bit-exact + 8-thread cache + P1/P2 regressions)\n");
     return 0;
 }
