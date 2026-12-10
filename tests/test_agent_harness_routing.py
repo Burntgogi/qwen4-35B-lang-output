@@ -543,18 +543,23 @@ def test_mixed_hangul_han_prompt_and_cjk_tool_result_upgrade_to_ko_cjk():
     )
     assert p_zh.profile == "ko-cjk" and p_zh.use_mthr is False
 
-    # 2. Pure Korean follow-up after tool_result containing kanji codepoint output upgrades to ko-cjk
-    msgs_tool = [
-        {"role": "user", "content": "계속 진행해줘"},
-        {"role": "assistant", "content": "후보를 확인합니다."},
-        {"role": "tool", "content": "A=原史\r\nB=原始\r\nC=原源\r\nD=原古\r\n"},
-        {"role": "user", "content": "왜 멈췄어? 이유 해결해서 계속 진행해봐."},
-    ]
-    p_tool = resolve_language_plan(
-        {}, msgs_tool, operator_enabled=True, engine_certified=True,
-        tools_present=True, available_profiles=frozenset(("ko", "ko-cjk")),
-    )
-    assert p_tool.profile == "ko-cjk" and p_tool.use_mthr is False
+    # 2. Tool results NEVER relax/disable Korean visible protection (reasoning CJK is handled via CHAN_THINK):
+    for tool_out in ("A=原史\r\nB=原始\r\nC=原源\r\nD=原古\r\n", "原原原原", "ERROR: тест"):
+        msgs_tool = [
+            {"role": "user", "content": "오류를 설명해줘"},
+            {"role": "tool", "content": tool_out},
+            {"role": "user", "content": "계속 진행해봐."},
+        ]
+        p_tool = resolve_language_plan(
+            {}, msgs_tool, operator_enabled=True, engine_certified=True,
+            tools_present=True, available_profiles=frozenset(("ko", "ko-cjk")),
+        )
+        assert p_tool.profile == "ko" and p_tool.use_mthr is True
+
+    # 2b. `evaluate_language_drift` normalizes `ko-cjk -> ko`
+    from qwen4_lang_policy.serving import evaluate_language_drift
+    assert evaluate_language_drift("한국어 문장으로 자연스럽게 설명하는 답변입니다. 충분한 한국어 텍스트입니다.", "ko-cjk").passed
+    assert not evaluate_language_drift("This entire response drifted completely into natural English prose instead of Korean.", "ko-cjk").passed
 
     # 3. Korean + Arabic text abstains rather than banning Arabic
     msgs_arab = [{"role": "user", "content": "아랍어 문장을 해석해줘: هَذَا نَهْرٌ جَمِيلٌ"}]
@@ -619,6 +624,9 @@ def test_stage2_ch_tool_patch_wires_lang_tool_and_no_mthr_mask():
     patched = patch_strata_01751(Path("."), server_only_text=fake_server)["terminal/serve/server.py"]
     assert "lang_tool=" in patched
     assert "_strata_lang_tool" in patched
+    assert "lang_think=" in patched
+    assert "_strata_lang_think_pair" in patched
+    assert "_start_in_think" in patched
     assert "_q4lp_available_profiles" in patched
     assert "feed_typed_visible" in patched
 
