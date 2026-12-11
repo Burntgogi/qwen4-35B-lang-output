@@ -4,10 +4,13 @@
 #include "qwen4_policy.hpp"
 #include <algorithm>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace qwen4::strata_bridge {
@@ -152,39 +155,112 @@ private:
     const ActiveWindow* prev_;
 };
 
-inline CompiledPolicy load_policy_file(const char* path, uint32_t expected_vocab) {
+// SHA-256 (FIPS 180-4), used to verify the exact bytes passed to the parser.
+inline std::array<char, 64> policy_sha256(const uint8_t* data, size_t size) {
+    constexpr uint32_t k[] = {
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    };
+    std::array<uint32_t, 8> h = {
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    };
+    auto compress = [&](const uint8_t* block) {
+        uint32_t w[64];
+        for (size_t i = 0; i < 16; ++i) {
+            const uint8_t* b = block + i * 4;
+            w[i] = (uint32_t(b[0]) << 24) | (uint32_t(b[1]) << 16) | (uint32_t(b[2]) << 8) | b[3];
+        }
+        for (size_t i = 16; i < 64; ++i) {
+            const uint32_t x = w[i - 15], y = w[i - 2];
+            const uint32_t s0 = std::rotr(x, 7) ^ std::rotr(x, 18) ^ (x >> 3);
+            const uint32_t s1 = std::rotr(y, 17) ^ std::rotr(y, 19) ^ (y >> 10);
+            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+        }
+        auto [a, b, c, d, e, f, g, j] = h;
+        for (size_t i = 0; i < 64; ++i) {
+            const uint32_t s1 = std::rotr(e, 6) ^ std::rotr(e, 11) ^ std::rotr(e, 25);
+            const uint32_t ch = (e & f) ^ (~e & g);
+            const uint32_t t1 = j + s1 + ch + k[i] + w[i];
+            const uint32_t s0 = std::rotr(a, 2) ^ std::rotr(a, 13) ^ std::rotr(a, 22);
+            const uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+            j = g; g = f; f = e; e = d + t1;
+            d = c; c = b; b = a; a = t1 + s0 + maj;
+        }
+        const uint32_t state[] = {a, b, c, d, e, f, g, j};
+        for (size_t i = 0; i < h.size(); ++i) h[i] += state[i];
+    };
+    const size_t remaining = size % 64;
+    for (size_t i = 0; i < size - remaining; i += 64) compress(data + i);
+
+    uint8_t tail[128]{};
+    if (remaining != 0) std::memcpy(tail, data + size - remaining, remaining);
+    tail[remaining] = 0x80;
+    const size_t end = remaining < 56 ? 64 : 128;
+    const uint64_t bits = uint64_t(size) * 8;
+    for (size_t i = 0; i < 8; ++i) tail[end - 1 - i] = uint8_t(bits >> (8 * i));
+    compress(tail);
+    if (end == 128) compress(tail + 64);
+
+    constexpr char hex[] = "0123456789abcdef";
+    std::array<char, 64> out;
+    for (size_t i = 0; i < out.size(); ++i)
+        out[i] = hex[(h[i / 8] >> (28 - 4 * (i % 8))) & 15u];
+    return out;
+}
+
+inline void require_packaged_digest(const char* path, std::string_view expected_sha256) {
+    if (!expected_sha256.empty()) return;
+    const std::filesystem::path dir = std::filesystem::path(path).parent_path();
+    if (std::filesystem::exists(dir / "runtime.json") ||
+        (dir.filename() == "tables" && std::filesystem::exists(dir.parent_path() / "runtime.json")))
+        throw std::runtime_error("packaged Q4LP requires a verified policy SHA-256");
+}
+
+inline CompiledPolicy load_policy_file(
+    const char* path, uint32_t expected_vocab, std::string_view expected_sha256 = {})
+{
     if (!path || !*path) throw std::runtime_error("STRATA_Q4LP_TABLE is missing");
+    require_packaged_digest(path, expected_sha256);
+    if (!expected_sha256.empty() &&
+        (expected_sha256.size() != 64 || expected_sha256.find_first_not_of("0123456789abcdef") != std::string_view::npos))
+        throw std::runtime_error("invalid Q4LP policy SHA-256");
+
     std::ifstream f(path, std::ios::binary | std::ios::ate);
     if (!f) throw std::runtime_error("cannot open STRATA_Q4LP_TABLE");
-    auto sz = f.tellg();
-    if (sz <= 0) throw std::runtime_error("empty STRATA_Q4LP_TABLE");
+    const auto sz = f.tellg();
+    if (sz < 48 || sz > static_cast<std::streamoff>(MAX_Q4LP_BLOB_BYTES))
+        throw std::runtime_error("invalid STRATA_Q4LP_TABLE size");
     std::vector<uint8_t> buf(static_cast<size_t>(sz));
     f.seekg(0);
-    if (!f.read(reinterpret_cast<char*>(buf.data()), sz)) throw std::runtime_error("failed reading STRATA_Q4LP_TABLE");
+    if (!f.read(reinterpret_cast<char*>(buf.data()), sz) || f.peek() != std::ifstream::traits_type::eof())
+        throw std::runtime_error("failed reading STRATA_Q4LP_TABLE");
+    if (!expected_sha256.empty()) {
+        const auto got = policy_sha256(buf.data(), buf.size());
+        if (expected_sha256 != std::string_view(got.data(), got.size()))
+            throw std::runtime_error("Q4LP policy SHA-256 mismatch");
+    }
     CompiledPolicy p = CompiledPolicy::deserialize(buf.data(), buf.size());
     if (p.vocab_size != expected_vocab) throw std::runtime_error("STRATA_Q4LP_TABLE vocab mismatch");
     return p;
 }
 
-inline const CompiledPolicy* load_profile_cached(const std::string& profile, uint32_t expected_vocab, std::string& err) {
-    static std::unordered_map<std::string, CompiledPolicy> cache;
-    if (auto it = cache.find(profile); it != cache.end()) return &it->second;
+inline const CompiledPolicy* load_profile_cached(
+    const std::string& profile, uint32_t expected_vocab, std::string& err, const std::string& expected_sha256 = {})
+{
+    if (profile.empty() || profile.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != std::string::npos) {
+        err = "invalid lang_profile name";
+        return nullptr;
+    }
     std::string path;
     if (const char* dir = std::getenv("STRATA_Q4LP_DIR"); dir && *dir) {
-        for (char c : profile) {
-            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) {
-                err = "invalid lang_profile name";
-                return nullptr;
-            }
-        }
         path = std::string(dir) + "/" + profile + ".q4lp";
     } else if (const char* dir2 = std::getenv("STRATA_LANG_POLICY_DIR"); dir2 && *dir2) {
-        for (char c : profile) {
-            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) {
-                err = "invalid lang_profile name";
-                return nullptr;
-            }
-        }
         path = std::string(dir2) + "/" + profile + ".q4lp";
     } else if (const char* single = std::getenv("STRATA_Q4LP_TABLE"); single && *single) {
         path = single;
@@ -192,8 +268,15 @@ inline const CompiledPolicy* load_profile_cached(const std::string& profile, uin
         err = "STRATA_Q4LP_DIR / STRATA_Q4LP_TABLE not configured";
         return nullptr;
     }
+    // A cached policy can only satisfy a request for the same file, digest, and vocabulary.
+    auto key = path + '\0' + expected_sha256 + '\0' + std::to_string(expected_vocab);
+    static std::unordered_map<std::string, CompiledPolicy> cache;
     try {
-        auto [it, _] = cache.emplace(profile, load_policy_file(path.c_str(), expected_vocab));
+        if (auto it = cache.find(key); it != cache.end()) {
+            require_packaged_digest(path.c_str(), expected_sha256);
+            return &it->second;
+        }
+        auto [it, _] = cache.emplace(std::move(key), load_policy_file(path.c_str(), expected_vocab, expected_sha256));
         return &it->second;
     } catch (const std::exception& ex) {
         err = ex.what();

@@ -1,14 +1,47 @@
 """Request intent router (v0.2.1 Script Lattice / Invariant U), calibrated language-drift detector, and sealed verifier."""
 from __future__ import annotations
 from dataclasses import dataclass
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
 import re
 import time
 from typing import Callable
-from .engine import VisibleStreamGuard, VisibleStreamViolation
+from .engine import (
+    VisibleStreamGuard, VisibleStreamViolation, VocabPack,
+    check_manifest_tokenizer, manifest_policy_sha256, manifest_tokenizer_size, read_policy_manifest,
+)
 from .ucd import DEFAULT_UCD_DIR, LANG_TO_PROFILE, PROFILES
+
+
+@lru_cache(maxsize=4)
+def _deployed_tokenizer_vocab(tokenizer: object, vocab_size: int) -> VocabPack:
+    tokens = getattr(tokenizer, "tokens", None)
+    types = getattr(tokenizer, "token_types", None)
+    if not isinstance(tokens, (list, tuple)) or not isinstance(types, (list, tuple)):
+        raise ValueError("Q4LP cannot verify the active Strata tokenizer")
+    token_bytes = getattr(tokenizer, "token_bytes", None)
+    return VocabPack.from_strata_tokens(tokens, types, vocab_size, token_bytes=token_bytes)
+
+
+def deployed_policy_sha256(profile: str, tokenizer: object) -> str | None:
+    """Validate the live tokenizer and return the hash to check on native load."""
+    directory = os.environ.get("STRATA_Q4LP_DIR") or os.environ.get("STRATA_LANG_POLICY_DIR")
+    if directory:
+        path = Path(directory) / f"{profile}.q4lp"
+    elif single := os.environ.get("STRATA_Q4LP_TABLE"):
+        path = Path(single)
+    else:
+        return None
+    meta = read_policy_manifest(path.parent)
+    if meta is None:
+        return None
+    expected = manifest_policy_sha256(meta, profile, path.name)
+    vocab_size = manifest_tokenizer_size(meta)
+    if vocab_size is not None:
+        check_manifest_tokenizer(meta, _deployed_tokenizer_vocab(tokenizer, vocab_size))
+    return expected
 
 VALID_MODES = frozenset(("auto", "strict", "sealed", "off"))
 _EXCLUDED_RE = re.compile(r"```.*?```|`[^`\n]+`|https?://\S+|www\.\S+|(?:[A-Za-z]:\\|/(?:home|usr|var|etc|tmp|opt)/)[^\s\"'<>]+", re.S | re.I)

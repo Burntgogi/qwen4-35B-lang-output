@@ -17,6 +17,10 @@
 namespace qwen4::policy {
 
 constexpr uint16_t INVALID_STATE = 0xFFFFu, DIST_INF = 0xFFFFu;
+constexpr size_t MAX_Q4LP_BLOB_BYTES = 256u * 1024u * 1024u;
+constexpr uint32_t MAX_Q4LP_VOCAB = 2000000u;
+constexpr uint32_t MAX_Q4LP_EDGES = 16000000u;
+constexpr uint32_t MAX_Q4LP_TOK_BYTES = 128u * 1024u * 1024u;
 constexpr uint8_t CP_FORBIDDEN = 0, CP_NEUTRAL = 1, CP_BASE_GENERAL = 2, CP_BASE_KANA = 3,
                   CP_BASE_CYRL = 4, CP_COMB_GENERAL = 5, CP_COMB_KANA = 6, CP_COMB_CYRL = 7;
 
@@ -606,54 +610,154 @@ struct CompiledPolicy {
     }
 
     static CompiledPolicy deserialize(const uint8_t* data, size_t len) {
-        if (!data || len < 48) throw std::invalid_argument("truncated Q4LP blob");
-        uint64_t expected_csum = 0;
-        std::memcpy(&expected_csum, data + len - 8, 8);
-        uint64_t got_csum = 14695981039346656037ULL;
-        for (size_t i = 0; i < len - 8; ++i) got_csum = (got_csum ^ data[i]) * 1099511628211ULL;
-        if (got_csum != expected_csum) throw std::invalid_argument("Q4LP checksum mismatch");
-        size_t pos = 0, payload_len = len - 8;
-        auto get = [&](void* dst, size_t n) {
-            if (pos + n > payload_len) throw std::invalid_argument("truncated Q4LP section");
-            if (n) std::memcpy(dst, data + pos, n);
-            pos += n;
+        constexpr size_t header_bytes = 40, checksum_bytes = 8;
+        if (!data || len < header_bytes + checksum_bytes || len > MAX_Q4LP_BLOB_BYTES)
+            throw std::invalid_argument("invalid Q4LP blob size");
+        if (std::memcmp(data, "Q4LP\x04\x00\x00\x00", 8) != 0)
+            throw std::invalid_argument("bad Q4LP magic");
+
+        // Q4LP sections are packed and may be unaligned.
+        auto read = [](const uint8_t* src, auto value) {
+            std::memcpy(&value, src, sizeof(value));
+            return value;
         };
-        char magic[8]; get(magic, 8);
-        if (std::memcmp(magic, "Q4LP\x04\x00\x00\x00", 8) != 0) throw std::invalid_argument("bad Q4LP magic");
-        uint32_t hdr32[6]; uint16_t hdr16[4];
-        get(hdr32, sizeof(hdr32)); get(hdr16, sizeof(hdr16));
-        CompiledPolicy p;
-        p.vocab_size = hdr32[0]; p.bit_words = uint32_t((uint64_t(p.vocab_size) + 63ULL) >> 6);
-        uint32_t eos_n = hdr32[1], rpe_n = hdr32[2], me_n = hdr32[3], tb_n = hdr32[4];
-        p.cont_token_count = hdr32[5];
-        p.dfa.num_roots = hdr16[0]; p.dfa.num_states = hdr16[1]; p.max_closing_dist = hdr16[2];
-        if (!p.vocab_size || p.dfa.num_roots < 2 || p.dfa.num_roots > 4 || p.dfa.num_states < p.dfa.num_roots)
+        const uint32_t vocab = read(data + 8, uint32_t{});
+        const uint32_t eos_n = read(data + 12, uint32_t{});
+        const uint32_t rpe_n = read(data + 16, uint32_t{});
+        const uint32_t me_n = read(data + 20, uint32_t{});
+        const uint32_t tok_n = read(data + 24, uint32_t{});
+        const uint32_t cont_n = read(data + 28, uint32_t{});
+        const uint16_t roots = read(data + 32, uint16_t{});
+        const uint16_t states = read(data + 34, uint16_t{});
+        const uint16_t max_dist = read(data + 36, uint16_t{});
+        if (vocab == 0 || vocab > MAX_Q4LP_VOCAB || eos_n == 0 || eos_n > vocab ||
+            rpe_n > MAX_Q4LP_EDGES || me_n > MAX_Q4LP_EDGES || tok_n > MAX_Q4LP_TOK_BYTES ||
+            cont_n > vocab || roots < 2 || roots > 4 || states < roots || states >= INVALID_STATE ||
+            read(data + 38, uint16_t{}) != 0)
             throw std::invalid_argument("invalid Q4LP header");
-        uint32_t n_mid = p.dfa.num_states - p.dfa.num_roots;
-        p.eos_ids.resize(eos_n); get(p.eos_ids.data(), eos_n * 4);
-        p.is_eos_flag.assign(p.vocab_size, 0);
-        for (uint32_t eid : p.eos_ids) {
-            if (eid >= p.vocab_size) throw std::invalid_argument("invalid EOS id");
-            p.is_eos_flag[eid] = 1;
+
+        const uint32_t words = uint32_t((uint64_t(vocab) + 63) / 64);
+        const uint32_t mids = states - roots;
+        const size_t payload_len = len - checksum_bytes;
+        size_t pos = header_bytes;
+        auto section = [&](uint64_t count, size_t width) {
+            // Check the product against the remaining payload before advancing.
+            if (count > (payload_len - pos) / width)
+                throw std::invalid_argument("truncated Q4LP section");
+            const uint8_t* start = data + pos;
+            pos += size_t(count) * width;
+            return start;
+        };
+        const auto* eos = section(eos_n, 4);
+        const auto* distances = section(states, 2);
+        const auto* root_trans = section(roots, 512);
+        const auto* mid_trans = section(mids, 128);
+        const auto* root_bits = section(uint64_t(roots) * words, 8);
+        const auto* target_bits = section(words, 8);
+        const auto* root_offs = section(roots + 1, 4);
+        const auto* root_edges = section(rpe_n, sizeof(Edge));
+        const auto* mid_offs = section(mids + 1, 4);
+        const auto* mid_edges = section(me_n, sizeof(Edge));
+        const auto* token_offs = section(uint64_t(vocab) + 1, 4);
+        const auto* token_bytes = section(tok_n, 1);
+        const auto* types = section(vocab, 1);
+        if (pos != payload_len) throw std::invalid_argument("trailing Q4LP bytes");
+
+        uint64_t checksum = 14695981039346656037ULL;
+        for (size_t i = 0; i < payload_len; ++i) checksum = (checksum ^ data[i]) * 1099511628211ULL;
+        if (checksum != read(data + payload_len, uint64_t{}))
+            throw std::invalid_argument("Q4LP checksum mismatch");
+
+        uint32_t prev_eos = 0;
+        for (uint32_t i = 0; i < eos_n; ++i) {
+            const auto id = read(eos + size_t(i) * 4, uint32_t{});
+            if (id >= vocab || (i != 0 && id <= prev_eos) || (types[id] != 3 && types[id] != 4))
+                throw std::invalid_argument("invalid, unordered, or duplicate Q4LP EOS id");
+            prev_eos = id;
         }
-        p.closing_distance.resize(p.dfa.num_states); get(p.closing_distance.data(), size_t(p.dfa.num_states) * 2);
-        p.dfa.root_trans.resize(p.dfa.num_roots);
-        for (auto& row : p.dfa.root_trans) get(row.data(), 512);
-        p.dfa.mid_trans.resize(n_mid);
-        for (auto& row : p.dfa.mid_trans) get(row.data(), 128);
-        p.root_complete_bits.resize(size_t(p.dfa.num_roots) * p.bit_words);
-        get(p.root_complete_bits.data(), p.root_complete_bits.size() * 8);
-        p.target_script_bits.resize(p.bit_words);
-        get(p.target_script_bits.data(), p.target_script_bits.size() * 8);
-        p.root_partial_offs.resize(p.dfa.num_roots + 1); get(p.root_partial_offs.data(), p.root_partial_offs.size() * 4);
-        p.root_partial_edges.resize(rpe_n); get(p.root_partial_edges.data(), size_t(rpe_n) * sizeof(Edge));
-        p.mid_offs.resize(n_mid + 1); get(p.mid_offs.data(), p.mid_offs.size() * 4);
-        p.mid_edges.resize(me_n); get(p.mid_edges.data(), size_t(me_n) * sizeof(Edge));
-        p.tok_offsets.resize(p.vocab_size + 1); get(p.tok_offsets.data(), p.tok_offsets.size() * 4);
-        p.tok_bytes.resize(tb_n); get(p.tok_bytes.data(), tb_n);
-        p.tok_types.resize(p.vocab_size); get(p.tok_types.data(), p.vocab_size);
-        if (pos != payload_len || p.tok_offsets[p.vocab_size] != tb_n)
-            throw std::invalid_argument("trailing bytes or bad offsets in Q4LP blob");
+        for (uint16_t r = 0; r < roots; ++r)
+            if (read(distances + size_t(r) * 2, uint16_t{}) != 0)
+                throw std::invalid_argument("invalid Q4LP root closing distance");
+
+        auto check_transitions = [&](const uint8_t* trans, size_t count) {
+            for (size_t i = 0; i < count; ++i) {
+                const auto dst = read(trans + i * 2, uint16_t{});
+                if (dst != INVALID_STATE && dst >= states)
+                    throw std::invalid_argument("Q4LP transition state out of range");
+            }
+        };
+        check_transitions(root_trans, size_t(roots) * 256);
+        check_transitions(mid_trans, size_t(mids) * 64);
+
+        const uint32_t tail = vocab % 64;
+        if (tail != 0) {
+            for (uint16_t r = 0; r < roots; ++r)
+                if (read(root_bits + (size_t(r + 1) * words - 1) * 8, uint64_t{}) >> tail)
+                    throw std::invalid_argument("non-zero Q4LP root bitset padding");
+            if (read(target_bits + size_t(words - 1) * 8, uint64_t{}) >> tail)
+                throw std::invalid_argument("non-zero Q4LP target bitset padding");
+        }
+
+        auto check_offsets = [&](const uint8_t* offs, uint32_t rows, uint32_t end) {
+            if (read(offs, uint32_t{}) != 0 || read(offs + size_t(rows) * 4, uint32_t{}) != end)
+                throw std::invalid_argument("invalid Q4LP offset endpoints");
+            uint32_t prev = 0;
+            for (uint32_t i = 1; i <= rows; ++i) {
+                const auto offset = read(offs + size_t(i) * 4, uint32_t{});
+                if (offset < prev || offset > end) throw std::invalid_argument("invalid Q4LP offset");
+                prev = offset;
+            }
+        };
+        check_offsets(root_offs, roots, rpe_n);
+        check_offsets(mid_offs, mids, me_n);
+        check_offsets(token_offs, vocab, tok_n);
+
+        auto check_edges = [&](const uint8_t* offs, const uint8_t* edges, uint32_t rows, uint16_t min_next) {
+            uint32_t start = 0;
+            for (uint32_t s = 0; s < rows; ++s) {
+                const auto end = read(offs + size_t(s + 1) * 4, uint32_t{});
+                uint32_t prev_token = 0;
+                for (uint32_t i = start; i < end; ++i) {
+                    const auto edge = read(edges + size_t(i) * sizeof(Edge), Edge{});
+                    if (edge.token >= vocab || edge.next < min_next || edge.next >= states ||
+                        edge.dist == DIST_INF || edge.dist != read(distances + size_t(edge.next) * 2, uint16_t{}) ||
+                        (i != start && edge.token <= prev_token))
+                        throw std::invalid_argument("invalid or unordered Q4LP edge");
+                    prev_token = edge.token;
+                }
+                start = end;
+            }
+        };
+        check_edges(root_offs, root_edges, roots, roots);
+        check_edges(mid_offs, mid_edges, mids, 0);
+
+        // Allocate only after validating every section and index in the blob.
+        CompiledPolicy p;
+        p.vocab_size = vocab;
+        p.bit_words = words;
+        p.cont_token_count = cont_n;
+        p.dfa.num_roots = roots;
+        p.dfa.num_states = states;
+        p.max_closing_dist = max_dist;
+        auto copy = [](auto& dst, const uint8_t* src, size_t count) {
+            dst.resize(count);
+            if (count != 0) std::memcpy(dst.data(), src, count * sizeof(dst[0]));
+        };
+        copy(p.eos_ids, eos, eos_n);
+        p.is_eos_flag.assign(vocab, 0);
+        for (uint32_t id : p.eos_ids) p.is_eos_flag[id] = 1;
+        copy(p.closing_distance, distances, states);
+        copy(p.dfa.root_trans, root_trans, roots);
+        copy(p.dfa.mid_trans, mid_trans, mids);
+        copy(p.root_complete_bits, root_bits, size_t(roots) * words);
+        copy(p.target_script_bits, target_bits, words);
+        copy(p.root_partial_offs, root_offs, roots + 1);
+        copy(p.root_partial_edges, root_edges, rpe_n);
+        copy(p.mid_offs, mid_offs, mids + 1);
+        copy(p.mid_edges, mid_edges, me_n);
+        copy(p.tok_offsets, token_offs, size_t(vocab) + 1);
+        copy(p.tok_bytes, token_bytes, tok_n);
+        copy(p.tok_types, types, vocab);
         return p;
     }
 };

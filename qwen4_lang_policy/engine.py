@@ -1,6 +1,7 @@
 """Factored C++20 policy runtime, PolicySession with ExactSpanOverlay, and hardened VisibleStreamGuard."""
 from __future__ import annotations
 import base64
+from collections.abc import Callable, Sequence
 import ctypes as C
 from dataclasses import dataclass, field
 import hashlib
@@ -18,6 +19,86 @@ INVALID_STATE, DIST_INF = 0xFFFF, 0xFFFF
 _EXT = ".dll" if sys.platform == "win32" else (".dylib" if sys.platform == "darwin" else ".so")
 _DLL_PATH = Path(__file__).resolve().parent.parent / "native" / f"qwen4_policy{_EXT}"
 _LIB: C.CDLL | None = None
+
+_MAX_Q4LP_BLOB_BYTES = 256 * 1024 * 1024
+_SHA256_RE = re.compile(r"[0-9a-fA-F]{64}")
+_EOS_TEXT = {"<|endoftext|>", "<|im_end|>"}
+_BYTE_ALPHABET = list(range(33, 127)) + list(range(161, 173)) + list(range(174, 256))
+_BYTE_DECODER = {chr(b): b for b in _BYTE_ALPHABET}
+_BYTE_DECODER.update({chr(256 + i): b for i, b in enumerate(sorted(set(range(256)) - set(_BYTE_ALPHABET)))})
+
+
+def _checked_sha256(value: object, label: str) -> str:
+    if not isinstance(value, str) or not _SHA256_RE.fullmatch(value):
+        raise ValueError(f"invalid {label} SHA-256")
+    return value.lower()
+
+
+def _check_policy_hash(blob: bytes, expected: str | None) -> None:
+    if expected is not None and _checked_sha256(expected, "policy") != hashlib.sha256(blob).hexdigest():
+        raise ValueError("Q4LP policy SHA-256 mismatch")
+
+
+def read_policy_blob(path: Path) -> bytes:
+    with path.open("rb") as f:
+        size = f.seek(0, 2)
+        if size > _MAX_Q4LP_BLOB_BYTES:
+            raise ValueError("Q4LP file is too large")
+        f.seek(0)
+        blob = f.read(size + 1)
+    if len(blob) != size:
+        raise ValueError("Q4LP file size changed during read")
+    return blob
+
+
+def read_policy_manifest(table_dir: Path) -> dict | None:
+    candidates = [table_dir / "runtime.json"]
+    if table_dir.name == "tables":
+        candidates.insert(0, table_dir.parent / "runtime.json")
+    for path in candidates:
+        try:
+            meta = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue
+        if not isinstance(meta, dict):
+            raise ValueError("invalid Q4LP runtime manifest")
+        return meta
+    return None
+
+
+def manifest_tokenizer_size(meta: dict) -> int | None:
+    keys = ("tokenizer_fingerprint", "pieces_sha256", "control_schema_sha256", "vocab_size", "eos_ids")
+    if not any(key in meta for key in keys):
+        return None
+    size = meta.get("vocab_size", 0)
+    if type(size) is not int or not 0 <= size <= 2_000_000:
+        raise ValueError("invalid Q4LP manifest vocabulary size")
+    return size
+
+
+def check_manifest_tokenizer(meta: dict, vocab: VocabPack | None) -> None:
+    manifest_tokenizer_size(meta)
+    for key in ("tokenizer_fingerprint", "pieces_sha256", "control_schema_sha256"):
+        if key in meta:
+            expected = _checked_sha256(meta[key], key)
+            if vocab is None or getattr(vocab, key) != expected:
+                raise ValueError(f"Q4LP tokenizer mismatch ({key})")
+    if "vocab_size" in meta and (vocab is None or meta["vocab_size"] != len(vocab.tokens)):
+        raise ValueError("Q4LP tokenizer vocabulary size mismatch")
+    if "eos_ids" in meta and (vocab is None or meta["eos_ids"] != list(vocab.eos_ids)):
+        raise ValueError("Q4LP tokenizer EOS IDs mismatch")
+
+
+def manifest_policy_sha256(meta: dict, profile: str, filename: str) -> str | None:
+    if "tables" not in meta:
+        return None
+    tables = meta["tables"]
+    if not isinstance(tables, dict) or not isinstance(tables.get(profile), dict):
+        raise ValueError(f"Q4LP profile {profile!r} is missing from the runtime manifest")
+    table = tables[profile]
+    if table.get("file") != filename:
+        raise ValueError(f"Q4LP manifest filename mismatch for profile {profile!r}")
+    return _checked_sha256(table.get("sha256"), "policy")
 
 
 def _get_lib() -> C.CDLL:
@@ -95,6 +176,32 @@ class VocabPack:
         ch = hashlib.sha256(json.dumps({"eos": sorted(map(int, eos_ids)), "controls": sorted((int(k), str(val)) for k, val in ctrl.items())}, separators=(",", ":")).encode()).hexdigest()
         return VocabPack(tuple(tokens), types_arr, tuple(sorted(map(int, eos_ids))), ctrl, offs, np.frombuffer(bytes(buf), dtype=np.uint8).copy(), h.hexdigest(), ch)
 
+    @property
+    def tokenizer_fingerprint(self) -> str:
+        return hashlib.sha256(bytes.fromhex(self.pieces_sha256) + bytes.fromhex(self.control_schema_sha256)).hexdigest()
+
+    @staticmethod
+    def from_strata_tokens(tokens: Sequence[str], token_types: Sequence[int], vocab_size: int = 0,
+                           *, token_bytes: Callable[[int], bytes] | None = None) -> VocabPack:
+        n = max(len(tokens), vocab_size)
+        kinds = list(map(int, token_types))
+        kinds.extend([5] * (n - len(kinds)))
+        raw = [b""] * n
+        controls = {}
+        for i, text in enumerate(tokens):
+            if kinds[i] in (3, 4):
+                controls[i] = text
+            if token_bytes is not None:
+                raw[i] = token_bytes(i)
+            elif kinds[i] in (3, 4):
+                raw[i] = text.encode("utf-8")
+            else:
+                raw[i] = bytes(_BYTE_DECODER[c] for c in text) if all(c in _BYTE_DECODER for c in text) else text.encode("utf-8")
+        eos = [i for i, text in controls.items() if text in _EOS_TEXT]
+        if not eos:
+            raise ValueError("could not locate EOS control tokens in pack")
+        return VocabPack.from_raw(raw, kinds, eos, controls)
+
     @staticmethod
     def from_qwen4_tiktoken(tiktoken_path: Path, tokenizer_config_path: Path, vocab_size: int = 248320) -> VocabPack:
         tokens, types, ctrl = [b""] * vocab_size, np.full(vocab_size, 5, dtype=np.uint8), {}
@@ -136,15 +243,54 @@ class PolicyEngine:
         self.bit_words = (self.vocab_size + 63) >> 6
 
     @classmethod
-    def from_serialized(cls, blob: bytes, profile: str, vocab: VocabPack | None = None, ucd_dir: Path = DEFAULT_UCD_DIR) -> PolicyEngine:
+    def from_file(cls, path: Path, profile: str, vocab: VocabPack | None = None, ucd_dir: Path = DEFAULT_UCD_DIR,
+                  *, expected_sha256: str | None = None, expected_tokenizer_fingerprint: str | None = None) -> PolicyEngine:
+        path = Path(path)
+        meta = read_policy_manifest(path.parent)
+        recorded_sha256 = None
+        if meta is not None:
+            check_manifest_tokenizer(meta, vocab)
+            recorded_sha256 = manifest_policy_sha256(meta, profile, path.name)
+        if recorded_sha256 is not None and expected_sha256 is not None:
+            if _checked_sha256(expected_sha256, "policy") != recorded_sha256:
+                raise ValueError("Q4LP policy SHA-256 mismatch with runtime manifest")
+        return cls.from_serialized(read_policy_blob(path), profile, vocab, ucd_dir,
+                                   expected_sha256=recorded_sha256 or expected_sha256,
+                                   expected_tokenizer_fingerprint=expected_tokenizer_fingerprint)
+
+    @classmethod
+    def from_serialized(cls, blob: bytes, profile: str, vocab: VocabPack | None = None, ucd_dir: Path = DEFAULT_UCD_DIR,
+                        *, expected_sha256: str | None = None, expected_tokenizer_fingerprint: str | None = None) -> PolicyEngine:
+        if profile not in PROFILES:
+            raise ValueError(f"unknown profile: {profile!r}")
+        blob = bytes(blob)
+        if expected_tokenizer_fingerprint is not None:
+            expected = _checked_sha256(expected_tokenizer_fingerprint, "tokenizer fingerprint")
+            if vocab is None or vocab.tokenizer_fingerprint != expected:
+                raise ValueError("Q4LP tokenizer fingerprint mismatch")
+        _check_policy_hash(blob, expected_sha256)
         lib = _get_lib()
         arr = np.frombuffer(blob, dtype=np.uint8)
         h = lib.q4lp_deserialize(arr.ctypes.data_as(C.POINTER(C.c_uint8)), len(arr))
         if not h:
             raise ValueError("invalid or corrupted Q4LP serialized artifact")
         eng = cls(profile, vocab, ucd_dir, _handle=h)
-        if vocab is not None and eng.vocab_size != len(vocab.tokens):
-            raise ValueError(f"deserialized vocab_size {eng.vocab_size} != expected {len(vocab.tokens)}")
+        if vocab is not None:
+            if eng.vocab_size != len(vocab.tokens):
+                raise ValueError(f"deserialized vocab_size {eng.vocab_size} != expected {len(vocab.tokens)}")
+            # These sections have fixed positions relative to the ends of a validated v4 blob.
+            eos_n = int.from_bytes(blob[12:16], "little")
+            tok_n = int.from_bytes(blob[24:28], "little")
+            token_section_len = 4 * (eng.vocab_size + 1) + tok_n + eng.vocab_size
+            wire = memoryview(blob)
+            offsets_start = len(blob) - 8 - token_section_len
+            bytes_start = offsets_start + 4 * (eng.vocab_size + 1)
+            types_start = bytes_start + tok_n
+            if (wire[40:40 + eos_n * 4] != np.asarray(sorted(set(vocab.eos_ids)), dtype="<u4").tobytes()
+                    or wire[offsets_start:bytes_start] != vocab.offsets.astype("<u4", copy=False).tobytes()
+                    or wire[bytes_start:types_start] != memoryview(vocab.flat_bytes)
+                    or wire[types_start:-8] != memoryview(vocab.token_types)):
+                raise ValueError("Q4LP tokenizer pieces or EOS IDs mismatch")
         return eng
 
     def __del__(self) -> None:

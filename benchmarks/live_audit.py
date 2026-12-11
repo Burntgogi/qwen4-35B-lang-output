@@ -7,7 +7,6 @@ and parses live engine GPU telemetry lines (`strata serve: q4lp ...`). Always re
 from __future__ import annotations
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import statistics
@@ -15,6 +14,11 @@ import sys
 import time
 import urllib.error
 import urllib.request
+
+if __package__:
+    from ._endpoint import add_endpoint_arguments, benchmark_endpoint, validate_base_url
+else:
+    from _endpoint import add_endpoint_arguments, benchmark_endpoint, validate_base_url
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -32,23 +36,6 @@ Q4LP_LOG_RE = re.compile(
     r"strata serve: q4lp profile=(\S+) rows=(\d+) fast_greedy=(\d+) gpu_masked=(\d+) "
     r"forbid_top1_blocked=(\d+) mthr_triggered=(\d+) extra_allow=(\d+) mthr=([0-9.]+) margin=([0-9.]+)"
 )
-
-
-def load_api_key(env_file: str | None) -> str:
-    if env_file and Path(env_file).is_file():
-        for line in Path(env_file).read_text(encoding="utf-8", errors="ignore").splitlines():
-            s = line.strip()
-            if not s or s.startswith("#") or "=" not in s:
-                continue
-            k, v = s.split("=", 1)
-            k = k.strip().removeprefix("export ").strip()
-            v = v.strip().strip('"').strip("'")
-            if k in ("STRATA_API_KEY", "API_KEY", "OPENAI_API_KEY") and v:
-                return v
-    for k in ("STRATA_API_KEY", "API_KEY", "OPENAI_API_KEY"):
-        if os.environ.get(k):
-            return os.environ[k]
-    return ""
 
 
 def set_state(state_file: Path, mode: str) -> None:
@@ -83,6 +70,7 @@ def read_new_telemetry(log_path: Path | None, offset: int) -> tuple[list[dict], 
 
 
 def post_chat(base_url: str, api_key: str, payload: dict, timeout: float = 180.0) -> dict:
+    validate_base_url(base_url)
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
@@ -150,8 +138,7 @@ def count_scripts(text: str) -> dict[str, int]:
 
 
 def run_audit(args: argparse.Namespace) -> dict:
-    base_url = f"http://{args.host}:{args.port}"
-    api_key = load_api_key(args.api_key_env)
+    base_url, api_key = benchmark_endpoint(args)
     state_file = Path(args.state_file)
     log_path = Path(args.engine_log) if args.engine_log else None
     log_off = log_path.stat().st_size if (log_path and log_path.is_file()) else 0
@@ -397,10 +384,8 @@ def run_audit(args: argparse.Namespace) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--label", default="server")
-    ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--port", type=int, default=18086)
+    add_endpoint_arguments(ap)
     ap.add_argument("--model", required=True)
-    ap.add_argument("--api-key-env", default=None)
     ap.add_argument("--state-file", required=True)
     ap.add_argument("--engine-log", default=None)
     ap.add_argument("--json-out", default=None)

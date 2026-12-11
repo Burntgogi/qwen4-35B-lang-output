@@ -12,7 +12,10 @@ import sys
 import tarfile
 import tempfile
 
-from qwen4_lang_policy import PolicyEngine, VocabPack, patch_strata_01751
+from qwen4_lang_policy import PROFILES, PolicyEngine, VocabPack, patch_strata_01751
+from qwen4_lang_policy.engine import (
+    check_manifest_tokenizer, manifest_policy_sha256, manifest_tokenizer_size, read_policy_blob, read_policy_manifest,
+)
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_PROFILES = ("ko", "ko-cjk", "en", "de", "ru", "ja", "zh-Hans", "zh-Hant")
@@ -81,19 +84,13 @@ def load_pack_vocab(pack_dir: Path, vocab_size: int = 0) -> VocabPack:
 
     if (tok_dir / "vocab.json").is_file() and (tok_dir / "token_type.json").is_file():
         vocab_json = json.loads((tok_dir / "vocab.json").read_text(encoding="utf-8-sig"))
-        kinds = [int(k) for k in json.loads((tok_dir / "token_type.json").read_text(encoding="utf-8-sig"))]
-        n = max(len(vocab_json), vocab_size)
-        if len(kinds) < n:
-            kinds.extend([5] * (n - len(kinds)))
-        tokens = [b""] * n
-        ctrl: dict[int, str] = {}
+        kinds = json.loads((tok_dir / "token_type.json").read_text(encoding="utf-8-sig"))
+        tokens = [""] * max(len(vocab_json), vocab_size)
         for text, idx in vocab_json.items():
-            if int(kinds[idx]) in (3, 4):
-                tokens[idx] = text.encode("utf-8")
-                ctrl[idx] = text
-            else:
-                tokens[idx] = bytes(bdec[ch] for ch in text) if all(ch in bdec for ch in text) else text.encode("utf-8")
-    elif (tok_dir / "tokenizer.json").is_file():
+            tokens[idx] = text
+        return VocabPack.from_strata_tokens(tokens, kinds)
+
+    if (tok_dir / "tokenizer.json").is_file():
         tj = json.loads((tok_dir / "tokenizer.json").read_text(encoding="utf-8-sig"))
         model_vocab: dict[str, int] = tj.get("model", {}).get("vocab", {})
         added = tj.get("added_tokens", [])
@@ -176,6 +173,7 @@ def cmd_prepare(args: argparse.Namespace) -> int:
             "vocab_size": len(vocab.tokens),
             "pieces_sha256": vocab.pieces_sha256,
             "control_schema_sha256": vocab.control_schema_sha256,
+            "tokenizer_fingerprint": vocab.tokenizer_fingerprint,
             "eos_ids": list(vocab.eos_ids),
             "tables": manifest_tables,
         }
@@ -186,10 +184,36 @@ def cmd_prepare(args: argparse.Namespace) -> int:
     return 0
 
 
+def _verify_runtime(runtime: Path) -> None:
+    tables_dir = runtime / "tables"
+    meta = read_policy_manifest(tables_dir)
+    if meta is None:
+        raise ValueError("invalid runtime: missing runtime.json")
+    size = manifest_tokenizer_size(meta)
+    if size is not None:
+        pack = meta.get("pack")
+        if not isinstance(pack, str) or not pack:
+            raise ValueError("missing tokenizer pack in runtime manifest")
+        check_manifest_tokenizer(meta, load_pack_vocab(Path(pack), vocab_size=size))
+    if "tables" in meta:
+        tables = meta["tables"]
+        if not isinstance(tables, dict) or not tables:
+            raise ValueError("invalid Q4LP manifest tables")
+        for profile in tables:
+            if profile not in PROFILES:
+                raise ValueError(f"unknown Q4LP manifest profile {profile!r}")
+            filename = f"{profile}.q4lp"
+            expected = manifest_policy_sha256(meta, profile, filename)
+            if hashlib.sha256(read_policy_blob(tables_dir / filename)).hexdigest() != expected:
+                raise ValueError(f"Q4LP policy SHA-256 mismatch for {profile!r}")
+
+
 def cmd_policy(args: argparse.Namespace) -> int:
     runtime = args.runtime.resolve(strict=True)
     if not (runtime / "runtime.json").is_file():
         raise ValueError("invalid runtime: missing runtime.json")
+    if args.action == "enable":
+        _verify_runtime(runtime)
     if args.action != "status":
         state = "auto" if args.action == "enable" else "off"
         _write_atomic(runtime / "policy-state", (state + "\n").encode("ascii"))

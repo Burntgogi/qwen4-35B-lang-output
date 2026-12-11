@@ -1,4 +1,5 @@
 #include "qwen4_policy.hpp"
+#include <utility>
 
 #if defined(_WIN32)
 #define Q4LP_API extern "C" __declspec(dllexport)
@@ -16,7 +17,11 @@ Q4LP_API void* q4lp_compile(const uint8_t* cp_class, uint16_t nr, uint32_t V, co
     catch (...) { return nullptr; }
 }
 Q4LP_API void* q4lp_deserialize(const uint8_t* data, uint64_t len) {
-    try { return new PolicyHandle{CompiledPolicy::deserialize(data, size_t(len))}; }
+    if (len > MAX_Q4LP_BLOB_BYTES) return nullptr;
+    try {
+        auto policy = CompiledPolicy::deserialize(data, static_cast<size_t>(len));
+        return new PolicyHandle{std::move(policy)};
+    }
     catch (...) { return nullptr; }
 }
 Q4LP_API void q4lp_free(void* h) { delete static_cast<PolicyHandle*>(h); }

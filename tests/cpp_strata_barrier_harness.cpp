@@ -20,7 +20,15 @@ static int fail(const char* msg) {
     return 1;
 }
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 3) {
+        try {
+            (void)load_policy_file(argv[1], 3, argv[2]);
+            return 0;
+        } catch (const std::exception& ex) {
+            return fail(ex.what());
+        }
+    }
     // Mini vocabulary:
     // 0='a', 1='한'(ed 95 9c), 2='三'(e4 b8 89 - Han), 3='А'(d0 90 - Cyrl), 4=EOS,
     // 5='<tool_call>', 6='</tool_call>'
