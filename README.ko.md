@@ -2,7 +2,7 @@
 
 <h1 align="center">qwen4-35B-lang-output</h1>
 
-<p align="center"><strong>Strata 0.1.75.1–0.1.77</strong>(MTP·Qwen4 DFlash2)에서 모델 가중치를 건드리지 않고 16개 프로파일의 이질 스크립트 혼입을 0%로 차단하는 UTF-8 바이트 DFA + GPU L2 비트셋(&lt;124 KiB) + Theorem 4 Fast-Path + Margin-Aware MTHR + Phase 2 <code>CH_TOOL</code> 채널 분리 애드온.</p>
+<p align="center"><strong>Strata 0.1.75.1–0.1.77</strong>(MTP·Qwen4 DFlash2)에서 모델 가중치를 건드리지 않고 16개 프로파일의 이질 스크립트 혼입을 0%로 차단하는 UTF-8 바이트 DFA(<code>q4lp-profile-v4</code>) + GPU L2 비트셋(&lt;124 KiB) + Theorem 4 Fast-Path + Margin-Aware MTHR + <code>CHAN_THINK</code>·<code>CH_TOOL</code> 채널 분리 애드온.</p>
 
 <p align="center">
   <a href="https://burntgogi.github.io/qwen4-35B-lang-output/index.ko.html"><img src="docs/assets/infographic-ko.png" width="100%" alt="qwen4-35B-lang-output v0.3.0 요약 인포그래픽"></a>
@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://burntgogi.github.io/qwen4-35B-lang-output/index.ko.html"><strong>인터랙티브 가이드 (한국어)</strong></a> ·
   <a href="https://burntgogi.github.io/qwen4-35B-lang-output/">Interactive Guide (EN)</a> ·
-  <a href="https://github.com/Burntgogi/qwen4-35B-lang-output/releases/tag/v0.3.0">v0.3.0 릴리스</a> ·
+  <a href="https://github.com/Burntgogi/qwen4-35B-lang-output/releases/tag/v0.4.0">v0.4.0 릴리스</a> ·
   <a href="docs/benchmarks.md">실측·텔레메트리</a> ·
   <a href="docs/configuration.md">API·환경변수</a> ·
   <a href="docs/workflow.md">작동 흐름도</a>
@@ -19,15 +19,16 @@
 
 ---
 
-## 핵심 요약 (`v0.3.0`)
+## 핵심 요약 (`v0.4.0`)
 
 | 항목 | 실측 결과 |
 | --- | --- |
 | **Dual RTX 3090 (MTP, `UD-Q8_K_XL`)** | Greedy **99.05%** (`191.1 / 192.9 tok/s`, Fast-Path `99.8%`) · Sampled **100.45%** (`192.9 / 192.0 tok/s`) |
 | **Dual RTX 3090 (DFlash2, `0.1.77`)** | 디코드 **223.1 tok/s** · 15K 프리필 **8,486 tok/s** · 실사용 GPU 차단 **1,962회** / MTHR 복구 **1,165회** |
-| **Phase 2 `CH_TOOL` (`v0.3.0`)** | `<tool_call>…</tool_call>` C++/CUDA 패스스루(`tool_ch=1`, TOOL 내부 EOS 차단·MTHR 억제) — 도구 인자 외국어 편집 100% 보존 + 가시 한국어 답변 한자·아랍어 0% |
-| **라우팅·안전성 (`v0.2.1`–`v0.3.0`)** | Script Lattice(`Invariant U`), `ko-cjk` 다국어 i18n 폴백(아랍어·키릴 차단), `preserve_literals` 봉쇄, typed `VisibleStreamGuard` 홀드백, 멀티모달 `GENI` 우회, `allow_structured` JSON 보호 |
-| **자동 테스트** | `pytest` **73 통과, 5 스킵** + C++20 `spec=6` `CH_TOOL`·`STRATA_FOLLOW` 배리어 하네스 **PASS** |
+| **`q4lp-profile-v4` 비ASCII Latin 차단 (`v0.4.0`)** | 비라틴 주 언어 프로파일(`ko`, `ko-cjk`, `ja`, `zh-*`, `ru`, `uk`, `sr-Cyrl`)에서 비ASCII `Latn` 1,440자(`cụ`, `nhóm`, `görün`, `Đ`, `café`, 전각 영문) 차단, ASCII 52자·`Zyyy` 기호(`° × —`) 유지. `.q4lp` 테이블 재컴파일 필요. |
+| **`CHAN_THINK` &amp; `CH_TOOL` (`v0.4.0`)** | `<think>…</think>` 전용 패스스루(UTF-8 경계 보호·MTHR 억제) + 턴 단위 순방향 채널 복원(강제 `<tool_call>`·wrap-up 2패스) + 요청별 `tool_policy="ascii_plus_target"` 한국어 도구 본문 보호 |
+| **라우팅·로더·안전성 (`v0.3.1`–`v0.4.0`)** | 네이티브 로드 시 SHA-256 매니페스트·토크나이저 바인딩, 스레드 안전 정책 캐시, `Translate ... from <src> to <dst>` 영문 번역 지시 인식, 주의 예시 한자(`东西/然后`) 제외, float32 MTHR 포화, Strata `Service.run` `sealed` fail-closed |
+| **자동 테스트** | `pytest` **107 통과** (로더·벤치마크 보안 테스트, 전체 248K 어휘·Strata 패치, C++20 `spec=6` `CHAN_THINK`·`CH_TOOL`·`STRATA_FOLLOW` 배리어 하네스 포함) |
 
 ## 빠른 시작
 
@@ -35,7 +36,7 @@ Linux, CUDA(`nvcc` 12.x/13.x), CMake, Ninja/Make, Git, Python 3.12+ 및 Strata `
 
 ```bash
 # 1. 격리 런타임 준비 및 .q4lp 테이블 컴파일 (원본 Strata 체크아웃 무변경)
-RUNTIME="$HOME/.local/share/qwen4-35B-lang-output/v0.3.0"
+RUNTIME="$HOME/.local/share/qwen4-35B-lang-output/v0.4.0"
 python3 release.py prepare --strata /path/to/Strata --pack /path/to/qwen4-pack \
   --runtime "$RUNTIME" --profiles ko,ko-cjk,en,ru,ja,zh-Hans,zh-Hant
 
@@ -61,11 +62,11 @@ STRATA_API_KEY="$YOUR_KEY" python3 smoke.py --port 18086
 
 | 구분 | 프로파일 | 허용 스크립트 | 차단 보장 |
 | --- | --- | --- | --- |
-| 한국어 | `ko`, `ko-cjk` | `Hang + Latn` (`ko-cjk`는 CJK i18n용 `Hani+Hira+Kana` 추가) | 한자·키릴·가나 **0%** (`ko`), 아랍어·키릴 **0%** (`ko-cjk`) |
+| 한국어 | `ko`, `ko-cjk` | `Hang + ASCII Latn` (`ko-cjk`는 CJK i18n용 `Hani+Hira+Kana` 추가) | 한자·키릴·가나·비ASCII Latn **0%** (`ko`), 아랍어·키릴·비ASCII Latn **0%** (`ko-cjk`) |
 | 영어·라틴계 | `en`, `de`, `fr`, `es`, `pl`, `vi`, `sr-Latn` | `Latn` | 한자·한글·키릴·가나 **0%** |
-| 키릴계 | `ru`, `uk`, `sr-Cyrl`, `ru-strict-script` | `Cyrl + Latn` (`strict`는 `Cyrl` 단독) | 한자·한글·가나 **0%** |
-| 일본어 | `ja` | `Hani + Hira + Kana + Latn` | 한글·키릴 **0%** |
-| 중국어 | `zh-Hans`, `zh-Hant` | `Hani (+ Bopo) + Latn` | 한글·키릴·가나 **0%** |
+| 키릴계 | `ru`, `uk`, `sr-Cyrl`, `ru-strict-script` | `Cyrl + ASCII Latn` (`strict`는 `Cyrl` 단독) | 한자·한글·가나·비ASCII Latn **0%** |
+| 일본어 | `ja` | `Hani + Hira + Kana + ASCII Latn` | 한글·키릴·비ASCII Latn **0%** |
+| 중국어 | `zh-Hans`, `zh-Hant` | `Hani (+ Bopo) + ASCII Latn` | 한글·키릴·가나·비ASCII Latn **0%** |
 
 ## 상세 문서
 

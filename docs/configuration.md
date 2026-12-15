@@ -1,4 +1,4 @@
-# Configuration, Request API & Telemetry (`v0.3.0`)
+# Configuration, Request API & Telemetry (`v0.4.0`)
 
 ## 1. Environment Variables
 
@@ -20,23 +20,25 @@ Pass an optional `language_policy` object in `/v1/chat/completions`, `/v1/respon
 "language_policy": {
   "mode": "auto",
   "target": "ko",
+  "tool_policy": "passthrough",
   "preserve": ["累计", "事项"],
   "allow_structured": false
 }
 ```
 
-- **`mode`**: `"auto"` (default), `"strict"`, `"sealed"`, `"off"`.
-- **`target`**: Any of the 16 supported profile IDs (`ko`, `ko-cjk`, `en`, `de`, `fr`, `es`, `pl`, `vi`, `sr-Latn`, `ru`, `uk`, `sr-Cyrl`, `ru-strict-script`, `ja`, `zh-Hans`, `zh-Hant`).
+- **`mode`**: `"auto"` (default), `"strict"`, `"sealed"`, `"off"`. Note: Strata's streaming `Service.run` rejects `"sealed"` fail-closed (HTTP 400) because buffered end-to-end drift verification runs only on non-streaming sealed callers.
+- **`target`**: Any of the 16 supported profile IDs (`ko`, `ko-cjk`, `en`, `de`, `fr`, `es`, `pl`, `vi`, `sr-Latn`, `ru`, `uk`, `sr-Cyrl`, `ru-strict-script`, `ja`, `zh-Hans`, `zh-Hant`). In `q4lp-profile-v4`, non-Latin primary profiles restrict Latin to ASCII (`cp < 128`) and block non-ASCII Latin diacritics/fullwidth letters.
+- **`tool_policy`**: `"passthrough"` (default) or `"ascii_plus_target"` (opt-in, currently requires explicit `target="ko"` — applies the `ko` DFA inside `<tool_call>…</tool_call>` with MTHR suppressed and `</tool_call>` allowed at UTF-8 ROOT only).
 - **`preserve`**: Explicit out-of-profile foreign literals allowed verbatim (in-profile literals need no extra mask tokens). In `auto` mode, heuristic quote extraction is restricted to implicit non-structured requests and bound preserve phrasing.
 - **`allow_structured`**: Explicit opt-in (`true`) for Strata's `prompt_and_validate` JSON structured output (`json_object` / `json_schema`). Requires an explicit `target` whose script allows ASCII JSON syntax (e.g., `ko`, `en`; `ru-strict-script` remains fail-closed).
 - **Response header**: `X-Strata-Lang-Policy: strict;profile=ko` (or `strict;profile=ko;tier=open`, `strict;profile=ko-cjk;tier=open`, `off`, `off/abstain`, `off/non-text`, `off/structured-output`, `off/multilingual`).
 
-## 3. Routing & Channel Behavior (`Script Lattice / Invariant U` + `CH_TOOL`)
+## 3. Routing & Channel Behavior (`Script Lattice / Invariant U` + `CHAN_THINK` + `CH_TOOL`)
 
-- Pure-function scan over all human turns in `messages` (skips `tool_result` / `function_call_output` parts and strips agent/IDE XML wrappers in linear time).
+- Pure-function scan over all human turns in `messages` (skips `tool_result` / `function_call_output` parts, strips agent/IDE XML wrappers, recognizes `Translate <path/object> from <src> to|into <dst>` directives, and excludes cautionary Han examples such as `东西/然后` near warning cues).
 - Never infers a Latin-only `en` mask when `tools` or harness wrappers are present.
-- Scopes incompatible non-Latin script checks to the most recent 2 non-Latin human turns; when `ko-cjk.q4lp` is present, Hangul + Kana/Han i18n sessions degrade safely to `strict;profile=ko-cjk;tier=open` (blocking Arabic/Cyrillic) instead of `off/multilingual`.
-- **Phase 2 `CH_TOOL` channel separation**: On tool-enabled requests, `server.py` sends `lang_tool=<open>,<close>` to the Strata C++/CUDA engine. Inside `<tool_call>…</tool_call>`, all scripts pass through unmasked (blocking premature EOS and enforcing closing tag on final budget) while visible text immediately after `</tool_call>` resumes strict profile masking on the first token.
+- Scopes incompatible non-Latin script checks to the most recent 2 non-Latin human turns; when `ko-cjk.q4lp` is present, Hangul + Kana/Han i18n sessions degrade safely to `strict;profile=ko-cjk;tier=open` (blocking Arabic/Cyrillic/non-ASCII Latin) instead of `off/multilingual`.
+- **`CHAN_THINK` &amp; `CH_TOOL` channel separation**: On every generation pass, the engine runs unified forward per-turn detection (`detect_turn_initial_channel` after the last `<|im_start|>` turn marker) to enter `CHAN_THINK` (for `<think>` prefill), `CHAN_TOOL` (for forced `<tool_call>`), or `CHAN_VIS` (including wrap-up 2nd pass after `</think>`). Inside `<think>…</think>`, language masking and MTHR are suppressed while UTF-8 completion boundaries are enforced; inside `<tool_call>…</tool_call>`, `passthrough` (default) or `ascii_plus_target` (opt-in `ko`) applies with EOS blocked and closing tag enforced on the final budget slot.
 - Abstains (`off/non-text`) whenever any turn in the conversation contains media (`input_image`, `image_url`, etc.) to stay compatible with Strata's multimodal `GENI` path.
 - Leaves `messages[0]` untouched in `auto` mode so long KV prefix caches stay warm.
 

@@ -2,7 +2,7 @@
 
 <h1 align="center">qwen4-35B-lang-output</h1>
 
-<p align="center">Zero-overhead UTF-8 byte-level DFA + GPU L2 bitset (&lt;124 KiB) + Theorem 4 fast-path + Margin-Aware MTHR + Phase 2 <code>CH_TOOL</code> channel separation for <strong>Qwen4-35B-A3B on Strata 0.1.75.1–0.1.77</strong> (MTP &amp; DFlash2). Blocks cross-script leaks across 16 profiles with zero weight changes.</p>
+<p align="center">Zero-overhead UTF-8 byte-level DFA (<code>q4lp-profile-v4</code>) + GPU L2 bitset (&lt;124 KiB) + Theorem 4 fast-path + Margin-Aware MTHR + <code>CHAN_THINK</code> &amp; <code>CH_TOOL</code> channel separation for <strong>Qwen4-35B-A3B on Strata 0.1.75.1–0.1.77</strong> (MTP &amp; DFlash2). Blocks cross-script leaks across 16 profiles with zero weight changes.</p>
 
 <p align="center">
   <a href="https://burntgogi.github.io/qwen4-35B-lang-output/"><img src="docs/assets/infographic-en.png" width="100%" alt="qwen4-35B-lang-output v0.3.0 overview"></a>
@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://burntgogi.github.io/qwen4-35B-lang-output/"><strong>Interactive Guide (EN)</strong></a> ·
   <a href="https://burntgogi.github.io/qwen4-35B-lang-output/index.ko.html">인터랙티브 가이드 (KO)</a> ·
-  <a href="https://github.com/Burntgogi/qwen4-35B-lang-output/releases/tag/v0.3.0">v0.3.0 Release</a> ·
+  <a href="https://github.com/Burntgogi/qwen4-35B-lang-output/releases/tag/v0.4.0">v0.4.0 Release</a> ·
   <a href="docs/benchmarks.md">Benchmarks</a> ·
   <a href="docs/configuration.md">API &amp; Config</a> ·
   <a href="docs/workflow.md">Flowcharts</a>
@@ -19,15 +19,16 @@
 
 ---
 
-## Key Highlights (`v0.3.0`)
+## Key Highlights (`v0.4.0`)
 
 | Metric | Measured Result |
 | --- | --- |
 | **Dual RTX 3090 (MTP, `UD-Q8_K_XL`)** | Greedy **99.05%** (`191.1 / 192.9 tok/s`, Fast-Path `99.8%`) · Sampled **100.45%** (`192.9 / 192.0 tok/s`) |
 | **Dual RTX 3090 (DFlash2, `0.1.77`)** | **223.1 tok/s** decode · **8,486 tok/s** 15K prefill · **1,962** live GPU blocks / **1,165** MTHR rescues |
-| **Phase 2 `CH_TOOL` (`v0.3.0`)** | `<tool_call>…</tool_call>` C++/CUDA pass-through (`tool_ch=1`, EOS-in-TOOL blocked, MTHR suppressed on tool rows) — foreign-script file edits pass intact while visible Korean replies stay 0% leak |
-| **Routing & Safety (`v0.2.1`–`v0.3.0`)** | Script Lattice (`Invariant U`), `ko-cjk` multilingual i18n fallback (blocks Arabic/Cyrillic), sealed `preserve_literals`, typed `VisibleStreamGuard` holdback, multimodal `GENI` abstain, opt-in `allow_structured` JSON |
-| **Automated Suite** | `pytest` **73 passed, 5 skipped** + C++20 `spec=6` `CH_TOOL` &amp; `STRATA_FOLLOW` barrier harness **PASS** |
+| **`q4lp-profile-v4` Non-ASCII Latin Block (`v0.4.0`)** | Non-Latin primary profiles (`ko`, `ko-cjk`, `ja`, `zh-*`, `ru`, `uk`, `sr-Cyrl`) block all 1,440 non-ASCII `Latn` codepoints (`cụ`, `nhóm`, `görün`, `Đ`, `café`, fullwidth Latin) while keeping ASCII 52 letters &amp; `Zyyy` symbols (`° × —`). Requires `.q4lp` table recompile. |
+| **`CHAN_THINK` &amp; `CH_TOOL` (`v0.4.0`)** | Dedicated `<think>…</think>` pass-through (UTF-8 boundary guard, MTHR suppressed) + unified per-turn forward channel detection (forced `<tool_call>` &amp; wrap-up 2nd pass) + opt-in `tool_policy="ascii_plus_target"` for protected Korean tool-body writes |
+| **Routing, Loader &amp; Safety (`v0.3.1`–`v0.4.0`)** | SHA-256 manifest + tokenizer binding on native load, thread-safe policy caches, `Translate ... from <src> to <dst>` directive parsing, cautionary Han exclusion (`东西/然后`), float32 MTHR saturation, `sealed` fail-closed on Strata `Service.run` |
+| **Automated Suite** | `pytest` **107 passed** (incl. loader/benchmark security suite, full 248K vocab + Strata patch, and C++20 `spec=6` `CHAN_THINK`/`CH_TOOL`/`STRATA_FOLLOW` barrier harness) |
 
 ## Quick Start
 
@@ -35,7 +36,7 @@ Requires Linux, CUDA (`nvcc` 12.x/13.x), CMake, Ninja/Make, Git, Python 3.12+, a
 
 ```bash
 # 1. Prepare isolated runtime & compile .q4lp tables (original Strata checkout stays untouched)
-RUNTIME="$HOME/.local/share/qwen4-35B-lang-output/v0.3.0"
+RUNTIME="$HOME/.local/share/qwen4-35B-lang-output/v0.4.0"
 python3 release.py prepare --strata /path/to/Strata --pack /path/to/qwen4-pack \
   --runtime "$RUNTIME" --profiles ko,ko-cjk,en,ru,ja,zh-Hans,zh-Hant
 
@@ -61,11 +62,11 @@ STRATA_API_KEY="$YOUR_KEY" python3 smoke.py --port 18086
 
 | Group | Profiles | Allowed Scripts | Blocked Cross-Script Leaks |
 | --- | --- | --- | --- |
-| Korean | `ko`, `ko-cjk` | `Hang + Latn` (`ko-cjk` adds `Hani+Hira+Kana` for CJK i18n) | **0%** Han/Cyrl/Kana (`ko`), **0%** Arabic/Cyrl (`ko-cjk`) |
+| Korean | `ko`, `ko-cjk` | `Hang + ASCII Latn` (`ko-cjk` adds `Hani+Hira+Kana` for CJK i18n) | **0%** Han/Cyrl/Kana/non-ASCII Latn (`ko`), **0%** Arabic/Cyrl/non-ASCII Latn (`ko-cjk`) |
 | English & Latin | `en`, `de`, `fr`, `es`, `pl`, `vi`, `sr-Latn` | `Latn` | **0%** Han, Hangul, Cyrillic, Kana |
-| Cyrillic | `ru`, `uk`, `sr-Cyrl`, `ru-strict-script` | `Cyrl + Latn` (`Cyrl` only for strict) | **0%** Han, Hangul, Kana |
-| Japanese | `ja` | `Hani + Hira + Kana + Latn` | **0%** Hangul, Cyrillic |
-| Chinese | `zh-Hans`, `zh-Hant` | `Hani (+ Bopo) + Latn` | **0%** Hangul, Cyrillic, Kana |
+| Cyrillic | `ru`, `uk`, `sr-Cyrl`, `ru-strict-script` | `Cyrl + ASCII Latn` (`Cyrl` only for strict) | **0%** Han, Hangul, Kana, non-ASCII Latn |
+| Japanese | `ja` | `Hani + Hira + Kana + ASCII Latn` | **0%** Hangul, Cyrillic, non-ASCII Latn |
+| Chinese | `zh-Hans`, `zh-Hant` | `Hani (+ Bopo) + ASCII Latn` | **0%** Hangul, Cyrillic, Kana, non-ASCII Latn |
 
 ## Detailed Documentation
 
