@@ -496,6 +496,7 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "            bool req_bias_present = false;",
                 "            bool req_bias_present = false;\n"
                 "            std::string req_lang_profile;\n"
+                "            std::string req_lang_sha256;\n"
                 "            std::string req_lang_allow;\n"
                 "            std::string req_lang_tool;\n"
                 "            std::string req_lang_think;\n"
@@ -506,6 +507,7 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
             (
                 "                    else if (key == \"pen_from\") req_pen_from = std::atoll(tok.c_str() + eq + 1);",
                 "                    else if (key == \"lang_profile\") req_lang_profile = tok.substr(eq + 1);\n"
+                "                    else if (key == \"lang_sha256\") req_lang_sha256 = tok.substr(eq + 1);\n"
                 "                    else if (key == \"lang_allow\") req_lang_allow = tok.substr(eq + 1);\n"
                 "                    else if (key == \"lang_tool\") req_lang_tool = tok.substr(eq + 1);\n"
                 "                    else if (key == \"lang_think\") req_lang_think = tok.substr(eq + 1);\n"
@@ -533,7 +535,7 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "                    continue;\n"
                 "                }\n"
                 "                std::string q4lp_err;\n"
-                "                q4lp_active_policy = qwen4::strata_bridge::load_profile_cached(req_lang_profile, (uint32_t) n_vocab, q4lp_err);\n"
+                "                q4lp_active_policy = qwen4::strata_bridge::load_profile_cached(req_lang_profile, (uint32_t) n_vocab, q4lp_err, req_lang_sha256);\n"
                 "                if (!q4lp_active_policy) {\n"
                 "                    std::printf(\"ERR lang_profile: %s\\n\", q4lp_err.c_str());\n"
                 "                    continue;\n"
@@ -623,6 +625,7 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "from serve import logit_bias as bias_api  # noqa: E402",
                 "from serve import logit_bias as bias_api  # noqa: E402\n"
                 "from qwen4_lang_policy import resolve_language_plan, VisibleStreamGuard, append_routing_telemetry  # noqa: E402\n\n"
+                "from qwen4_lang_policy.serving import deployed_policy_sha256  # noqa: E402\n\n"
                 "def _q4lp_operator_enabled() -> bool:\n"
                 "    p = os.environ.get(\"STRATA_LANG_POLICY_STATE\")\n"
                 "    if not p:\n"
@@ -655,6 +658,8 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 '        return keys + StrataEngine.projection_key(sampling) + bias_api.engine_key(sampling.get("logit_bias"))',
                 '        if sampling.get("_strata_lang_profile") and not sampling.get("strata_img_keys") and not sampling.get("strata_hy4_images"):\n'
                 '            keys += f" lang_profile={sampling[\'_strata_lang_profile\']}"\n'
+                '            if sampling.get("_strata_lang_sha256"):\n'
+                '                keys += " lang_sha256=" + sampling["_strata_lang_sha256"]\n'
                 '            mthr = sampling.get("_strata_lang_mthr")\n'
                 '            if isinstance(mthr, (int, float)) and mthr > 0:\n'
                 '                keys += f" lang_mthr={mthr:.2f}"\n'
@@ -678,6 +683,8 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
             (
                 "        # Cached tool images are references in browser history, never arbitrary file paths or huge base64 strings.",
                 "        if isinstance(req, dict):\n"
+                "            req.pop(\"_strata_lang_profile\", None)\n"
+                "            req.pop(\"_strata_lang_sha256\", None)\n"
                 "            _t_names = []\n"
                 "            for _t in (tools or []):\n"
                 "                if isinstance(_t, dict):\n"
@@ -689,6 +696,9 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "            append_routing_telemetry(_qplan, tools_present=bool(tools), n_tools=len(tools or []), n_messages=len(messages))\n"
                 "            req[\"_strata_lang_header\"] = _qplan.header_value\n"
                 "            if _qplan.profile:\n"
+                "                _qsha = deployed_policy_sha256(_qplan.profile, self.tok)\n"
+                "                if _qsha:\n"
+                "                    req[\"_strata_lang_sha256\"] = _qsha\n"
                 "                req[\"_strata_lang_profile\"] = _qplan.profile\n"
                 "                req[\"_strata_lang_mthr\"] = float(os.environ.get(\"STRATA_Q4LP_MTHR\", \"2.0\") if (_qplan.profile == \"ko\" and _qplan.use_mthr) else \"0.0\")\n"
                 "                req[\"_strata_lang_margin\"] = float(os.environ.get(\"STRATA_Q4LP_MARGIN\", \"0.5\"))\n"

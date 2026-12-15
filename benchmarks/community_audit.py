@@ -16,12 +16,16 @@ Sources reproduced:
 from __future__ import annotations
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import sys
 import time
 import urllib.request
+
+if __package__:
+    from ._endpoint import add_endpoint_arguments, benchmark_endpoint, validate_base_url
+else:
+    from _endpoint import add_endpoint_arguments, benchmark_endpoint, validate_base_url
 
 HAN_RE = re.compile(r"[\u3400-\u9FFF\uF900-\uFAFF\U00020000-\U0003347F]")
 CYR_RE = re.compile(r"[\u0400-\u052F]")
@@ -43,22 +47,6 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
-
-
-def load_api_key(env_file: str | None) -> str:
-    if env_file and Path(env_file).is_file():
-        for line in Path(env_file).read_text(encoding="utf-8", errors="ignore").splitlines():
-            s = line.strip()
-            if not s or s.startswith("#") or "=" not in s:
-                continue
-            k, v = s.split("=", 1)
-            k = k.strip().removeprefix("export ").strip()
-            if k in ("STRATA_API_KEY", "API_KEY", "OPENAI_API_KEY") and v.strip():
-                return v.strip().strip('"').strip("'")
-    for k in ("STRATA_API_KEY", "API_KEY", "OPENAI_API_KEY"):
-        if os.environ.get(k):
-            return os.environ[k]
-    return ""
 
 
 def set_state(state_file: Path, mode: str) -> None:
@@ -87,6 +75,7 @@ def read_tel(log_path: Path | None, offset: int) -> tuple[list[dict], int]:
 
 
 def chat(base_url: str, key: str, payload: dict, timeout: float = 180.0) -> dict:
+    validate_base_url(base_url)
     hdrs = {"Content-Type": "application/json"}
     if key:
         hdrs["Authorization"] = f"Bearer {key}"
@@ -204,17 +193,14 @@ COMMUNITY_CASES = [
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--port", type=int, default=18086)
+    add_endpoint_arguments(ap)
     ap.add_argument("--model", required=True)
-    ap.add_argument("--api-key-env", default=None)
     ap.add_argument("--state-file", required=True)
     ap.add_argument("--engine-log", default=None)
     ap.add_argument("--json-out", default=None)
     args = ap.parse_args()
 
-    base = f"http://{args.host}:{args.port}"
-    key = load_api_key(args.api_key_env)
+    base, key = benchmark_endpoint(args)
     sf = Path(args.state_file)
     lp = Path(args.engine_log) if args.engine_log else None
     off = lp.stat().st_size if (lp and lp.is_file()) else 0
