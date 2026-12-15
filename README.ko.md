@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://burntgogi.github.io/qwen4-35B-lang-output/index.ko.html"><strong>인터랙티브 가이드 (한국어)</strong></a> ·
   <a href="https://burntgogi.github.io/qwen4-35B-lang-output/">Interactive Guide (EN)</a> ·
-  <a href="https://github.com/Burntgogi/qwen4-35B-lang-output/releases/tag/v0.4.0">v0.4.0 릴리스</a> ·
+  <a href="https://github.com/Burntgogi/qwen4-35B-lang-output/releases/tag/v0.4.1">v0.4.1 릴리스</a> ·
   <a href="docs/benchmarks.md">실측·텔레메트리</a> ·
   <a href="docs/configuration.md">API·환경변수</a> ·
   <a href="docs/workflow.md">작동 흐름도</a>
@@ -19,7 +19,7 @@
 
 ---
 
-## 핵심 요약 (`v0.4.0`)
+## 핵심 요약 (`v0.4.1`)
 
 | 항목 | 실측 결과 |
 | --- | --- |
@@ -27,8 +27,8 @@
 | **Dual RTX 3090 (DFlash2, `0.1.77`)** | 디코드 **223.1 tok/s** · 15K 프리필 **8,486 tok/s** · 실사용 GPU 차단 **1,962회** / MTHR 복구 **1,165회** |
 | **`q4lp-profile-v4` 비ASCII Latin 차단 (`v0.4.0`)** | 비라틴 주 언어 프로파일(`ko`, `ko-cjk`, `ja`, `zh-*`, `ru`, `uk`, `sr-Cyrl`)에서 비ASCII `Latn` 1,440자(`cụ`, `nhóm`, `görün`, `Đ`, `café`, 전각 영문) 차단, ASCII 52자·`Zyyy` 기호(`° × —`) 유지. `.q4lp` 테이블 재컴파일 필요. |
 | **`CHAN_THINK` &amp; `CH_TOOL` (`v0.4.0`)** | `<think>…</think>` 전용 패스스루(UTF-8 경계 보호·MTHR 억제) + 턴 단위 순방향 채널 복원(강제 `<tool_call>`·wrap-up 2패스) + 요청별 `tool_policy="ascii_plus_target"` 한국어 도구 본문 보호 |
-| **라우팅·로더·안전성 (`v0.3.1`–`v0.4.0`)** | 네이티브 로드 시 SHA-256 매니페스트·토크나이저 바인딩, 스레드 안전 정책 캐시, `Translate ... from <src> to <dst>` 영문 번역 지시 인식, 주의 예시 한자(`东西/然后`) 제외, float32 MTHR 포화, Strata `Service.run` `sealed` fail-closed |
-| **자동 테스트** | `pytest` **107 통과** (로더·벤치마크 보안 테스트, 전체 248K 어휘·Strata 패치, C++20 `spec=6` `CHAN_THINK`·`CH_TOOL`·`STRATA_FOLLOW` 배리어 하네스 포함) |
+| **라우팅·`GENI`·안전성 (`v0.3.1`–`v0.4.1`)** | 인증된 비배치 Qwen `GENI` 이미지 입력 정식 지원(`INFO q4lp_geni=1` 핸드셰이크·재시작 리셋·`text+image` 혼합 텍스트 보존), 네이티브 SHA-256 매니페스트·토크나이저 바인딩, 스레드 안전 정책 캐시, `Translate ... from <src> to <dst>` 인식, 주의 한자(`东西/然后`) 제외, float32 MTHR 포화, Strata `Service.run` `sealed` fail-closed |
+| **자동 테스트** | `pytest` **108 통과** (로더·벤치마크 보안, 전체 248K 어휘·Strata 패치, 멀티모달 `GENI` 핸드셰이크·라우팅 회귀, C++20 `spec=6` `CHAN_THINK`·`CH_TOOL`·`STRATA_FOLLOW` 배리어 하네스 포함) |
 
 ## 빠른 시작
 
@@ -36,7 +36,7 @@ Linux, CUDA(`nvcc` 12.x/13.x), CMake, Ninja/Make, Git, Python 3.12+ 및 Strata `
 
 ```bash
 # 1. 격리 런타임 준비 및 .q4lp 테이블 컴파일 (원본 Strata 체크아웃 무변경)
-RUNTIME="$HOME/.local/share/qwen4-35B-lang-output/v0.4.0"
+RUNTIME="$HOME/.local/share/qwen4-35B-lang-output/v0.4.1"
 python3 release.py prepare --strata /path/to/Strata --pack /path/to/qwen4-pack \
   --runtime "$RUNTIME" --profiles ko,ko-cjk,en,ru,ja,zh-Hans,zh-Hant
 

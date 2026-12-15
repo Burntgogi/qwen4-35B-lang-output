@@ -1,4 +1,4 @@
-# Configuration, Request API & Telemetry (`v0.4.0`)
+# Configuration, Request API & Telemetry (`v0.4.1`)
 
 ## 1. Environment Variables
 
@@ -39,7 +39,7 @@ Pass an optional `language_policy` object in `/v1/chat/completions`, `/v1/respon
 - Never infers a Latin-only `en` mask when `tools` or harness wrappers are present.
 - Scopes incompatible non-Latin script checks to the most recent 2 non-Latin human turns; when `ko-cjk.q4lp` is present, Hangul + Kana/Han i18n sessions degrade safely to `strict;profile=ko-cjk;tier=open` (blocking Arabic/Cyrillic/non-ASCII Latin) instead of `off/multilingual`.
 - **`CHAN_THINK` &amp; `CH_TOOL` channel separation**: On every generation pass, the engine runs unified forward per-turn detection (`detect_turn_initial_channel` after the last `<|im_start|>` turn marker) to enter `CHAN_THINK` (for `<think>` prefill), `CHAN_TOOL` (for forced `<tool_call>`), or `CHAN_VIS` (including wrap-up 2nd pass after `</think>`). Inside `<think>…</think>`, language masking and MTHR are suppressed while UTF-8 completion boundaries are enforced; inside `<tool_call>…</tool_call>`, `passthrough` (default) or `ascii_plus_target` (opt-in `ko`) applies with EOS blocked and closing tag enforced on the final budget slot.
-- Abstains (`off/non-text`) whenever any turn in the conversation contains media (`input_image`, `image_url`, etc.) to stay compatible with Strata's multimodal `GENI` path.
+- Certified non-batch Qwen `GENI` engines (`INFO q4lp_geni=1`, excluding Hy4/Inkling/Ling32/q4s/`Hy4FlashPictures`) keep language protection active on image-bearing turns and subsequent follow-up turns (preserving human text in `text+image` messages and logging `img_cur`/`img_hist` in telemetry). Audio/video/file and uncertified multimodal paths still abstain (`off/non-text`) fail-closed.
 - Leaves `messages[0]` untouched in `auto` mode so long KV prefix caches stay warm.
 
 ## 4. Telemetry & Audit Commands

@@ -133,3 +133,16 @@ def test_real_strata_01751_executable_patch_hooks():
     assert "_qguard.feed_typed_visible(_qp.text)" in patched["terminal/serve/server.py"]
     assert "_strata_lang_turn_tok" in patched["terminal/serve/server.py"]
     assert "X-Strata-Lang-Policy" in patched["terminal/serve/server.py"]
+    # v0.4.1 GENI handshake + downgrade reset + admission after _note_unreadable_tool_images & before encode_prompt
+    gen_src = patched["engine/src/program/generate.cpp"]
+    srv_src = patched["terminal/serve/server.py"]
+    assert "INFO logit_bias=1 q4lp_geni=1 " in gen_src
+    assert "if (geni || req_prefill_only" not in gen_src
+    assert 'fields["q4lp_geni"] = 0' in srv_src
+    assert 'info.pop("q4lp_geni", None)' in srv_src
+    assert "image_input_certified=_img_ok" in srv_src
+    assert "uncertified multimodal image path cannot run with active lang_profile" in srv_src
+    pos_note = srv_src.index("fetched = self._note_unreadable_tool_images(messages, cancel)")
+    pos_admit = srv_src.index("_qplan, _qguard = _q4lp_admit_and_guard(")
+    pos_enc = srv_src.index("ids = encoded_ids = self.encode_prompt(messages, tools, kwargs)")
+    assert pos_note < pos_admit < pos_enc

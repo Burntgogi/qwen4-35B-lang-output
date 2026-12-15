@@ -289,13 +289,19 @@ def test_server_patch_preserves_kv_prefix_cache_in_auto_mode():
     fake_server = (
         'from serve import logit_bias as bias_api  # noqa: E402\n'
         'class E:\n'
+        '    def _update_info(self, fields):\n'
+        '        self.info.update(fields)\n'
+        '    def restart(self, info):\n'
+        '        self.info = {**info, **self.info}\n'
         '    def k(self, keys, sampling):\n'
         '        return keys + StrataEngine.projection_key(sampling) + bias_api.engine_key(sampling.get("logit_bias"))\n'
         'class S:\n'
         '    def prepare(self, req, messages, tools, kwargs):\n'
-        '        # Cached tool images are references in browser history, never arbitrary file paths or huge base64 strings.\n'
+        '        fetched = self._note_unreadable_tool_images(messages, cancel)\n'
         '        return messages\n'
         '    def run(self, ids, thinking, tools, max_new, sampling, cancel, force, declared_only, deferred):\n'
+        '        if inkling_images:\n'
+        '            sampling = {**(sampling or {}), "strata_inkling_images": list(inkling_images)}\n'
         '        if True:\n'
         '            yield from self._run(ids, thinking, tools, max_new, sampling, cancel, force, declared_only, deferred)\n'
         'class H:\n'
@@ -314,7 +320,12 @@ def test_server_patch_preserves_kv_prefix_cache_in_auto_mode():
     assert "STRATA_DEFAULT_PROFILE" in patched
     assert "STRATA_Q4LP_INJECT_DIRECTIVE" in patched
     assert "_qplan.use_mthr" in patched
-    assert 'not sampling.get("strata_img_keys") and not sampling.get("strata_hy4_images")' in patched
+    assert 'not sampling.get("strata_hy4_images") and not sampling.get("strata_inkling_images")' in patched
+    assert 'not sampling.get("strata_img_keys")' not in patched
+    assert 'fields["q4lp_geni"] = 0' in patched
+    assert 'info.pop("q4lp_geni", None)' in patched
+    assert "image_input_certified=_img_ok" in patched
+    assert "uncertified multimodal image path cannot run with active lang_profile" in patched
 
 
 def test_multimodal_prior_turn_or_harness_context_abstains_for_geni():
@@ -357,7 +368,7 @@ def test_multimodal_prior_turn_or_harness_context_abstains_for_geni():
     assert plan_b.reason == "non-text-input"
     assert plan_b.header_value == "off/non-text"
 
-    # Case C: strict/sealed mode must still fail-closed when any turn carries media.
+    # Case C: strict/sealed mode must still fail-closed when any turn carries media on uncertified engine.
     try:
         resolve_language_plan(
             {"language_policy": {"mode": "strict", "target": "ko"}},
@@ -368,6 +379,116 @@ def test_multimodal_prior_turn_or_harness_context_abstains_for_geni():
         raise AssertionError("expected ValueError for strict mode with prior media")
     except ValueError as exc:
         assert "non-text" in str(exc)
+
+
+def test_certified_geni_image_mixed_text_followup_tool_image_and_non_image_fail_closed(tmp_path: Path):
+    # 1. Mixed text + image turn (exact session 3308de66 pos=1517 pattern) preserves Korean text -> strict ko + MTHR
+    msgs = [
+        {"role": "user", "content": "아이돌 매니저 한글패치 점검 진행해줘."},
+        {"role": "assistant", "content": "진행할게."},
+        {
+            "role": "user",
+            "content": [
+                {"type": "input_image", "image_url": "data:image/png;base64,AAAA"},
+                {"type": "input_text", "text": "텍스트는 여전히 작업이 미비함."},
+            ],
+        },
+    ]
+    p_cur = resolve_language_plan(
+        {}, msgs, operator_enabled=True, engine_certified=True, image_input_certified=True,
+        tools_present=True, default_profile="ko-open",
+    )
+    assert p_cur.mode == "strict" and p_cur.profile == "ko" and p_cur.use_mthr is True
+    assert p_cur.img_cur is True and p_cur.img_hist is False
+
+    # 2. 35 follow-up Korean text turns after historical image stay strict/ko (zero off/non-text drift!)
+    for i in range(35):
+        msgs.append({"role": "assistant", "content": f"확인 {i}번 처리했어."})
+        msgs.append({"role": "user", "content": f"다음 {i}번 작업 이어서 진행해줘."})
+        pf = resolve_language_plan(
+            {}, msgs, operator_enabled=True, engine_certified=True, image_input_certified=True,
+            tools_present=True, default_profile="ko-open",
+        )
+        assert pf.mode == "strict" and pf.profile == "ko" and pf.use_mthr is True
+        assert pf.img_cur is False and pf.img_hist is True
+
+    # 3. Image-only turn after Korean history falls back to prior-user-hangul -> strict/ko
+    msgs_img_only = [
+        {"role": "user", "content": "이 화면 봐줘"},
+        {"role": "assistant", "content": "올려줘."},
+        {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,BBBB"}}]},
+    ]
+    p_only = resolve_language_plan(
+        {}, msgs_img_only, operator_enabled=True, engine_certified=True, image_input_certified=True,
+        tools_present=True, default_profile="ko-open",
+    )
+    assert p_only.mode == "strict" and p_only.profile == "ko" and p_only.reason == "prior-user-hangul"
+    assert p_only.img_cur is True and p_only.img_hist is False
+
+    # 4. Tool-role screenshot image stays protected on certified GENI
+    msgs_tool_img = [
+        {"role": "user", "content": "브라우저 스크린샷 찍어서 확인해줘"},
+        {"role": "tool", "content": [{"type": "image", "source": "/tmp/shot.png"}]},
+        {"role": "user", "content": "상태 요약해줘"},
+    ]
+    p_tool = resolve_language_plan(
+        {}, msgs_tool_img, operator_enabled=True, engine_certified=True, image_input_certified=True,
+        tools_present=True, default_profile="ko-open",
+    )
+    assert p_tool.mode == "strict" and p_tool.profile == "ko" and p_tool.img_cur is False and p_tool.img_hist is True
+
+    # 5. Non-image media (audio/video/file/input_file), unknown part types, and non-dict items in ANY turn or nested tool_result STILL fail-closed!
+    for bad_msgs in (
+        [{"role": "user", "content": [{"type": "input_audio", "data": "AAAA"}, {"type": "text", "text": "한국어로 설명해줘"}]}],
+        [{"role": "user", "content": [{"type": "video", "url": "file:///a.mp4"}, {"type": "text", "text": "한국어로 설명해줘"}]}],
+        [{"role": "user", "content": [{"type": "file", "file_id": "f1"}, {"type": "text", "text": "한국어로 설명해줘"}]}],
+        [{"role": "user", "content": [{"type": "input_file", "file_id": "f2"}, {"type": "text", "text": "한국어로 설명해줘"}]}],
+        [{"role": "user", "content": [{"type": "unknown_widget", "payload": 123}, {"type": "text", "text": "한국어로 설명해줘"}]}],
+        [{"role": "assistant", "content": [{"type": "unknown_widget"}]}, {"role": "user", "content": "한국어로 설명해줘"}],
+        [{"role": "tool", "content": [12]}, {"role": "user", "content": "한국어로 설명해줘"}],
+        [{"role": "user", "content": [{"type": "tool_result", "content": [{"type": "input_file", "file_id": "x"}]}]}, {"role": "user", "content": "한국어로 설명해줘"}],
+        [{"role": "user", "content": [{"type": "tool_result", "content": {"type": "input_file"}}]}, {"role": "user", "content": "한국어로 설명해줘"}],
+        [{"role": "user", "content": [{"type": "function_call_output", "output": [{"type": "input_file"}]}]}, {"role": "user", "content": "한국어로 설명해줘"}],
+        [{"role": "user", "content": [{"type": "function_call_output", "output": None}]}, {"role": "user", "content": "한국어로 설명해줘"}],
+        [{"role": "user", "content": [{"type": "tool_result", "content": None}]}, {"role": "user", "content": "한국어로 설명해줘"}],
+        [{"role": "user", "content": [{"type": "tool_result", "content": [12]}]}, {"role": "user", "content": "한국어로 설명해줘"}],
+        [{"role": "user", "content": [{"type": []}]}, {"role": "user", "content": "한국어로 설명해줘"}],
+        [{"role": "user", "content": [{"type": "tool_result", "content": [{"type": {}}]}]}, {"role": "user", "content": "한국어로 설명해줘"}],
+        [None],
+        [None, {"role": "user", "content": "한국어로 설명해줘"}],
+    ):
+        p_bad = resolve_language_plan(
+            {}, bad_msgs, operator_enabled=True, engine_certified=True, image_input_certified=True,
+        )
+        assert p_bad.profile is None and p_bad.header_value == "off/non-text"
+        # mode=off must NEVER crash with TypeError even on unhashable type fields!
+        p_off = resolve_language_plan(
+            {"language_policy": {"mode": "off"}}, bad_msgs, operator_enabled=True, engine_certified=True, image_input_certified=True,
+        )
+        assert p_off.mode == "off"
+        with pytest.raises(ValueError, match="non-text"):
+            resolve_language_plan(
+                {"language_policy": {"mode": "strict", "target": "ko"}},
+                bad_msgs, operator_enabled=True, engine_certified=True, image_input_certified=True,
+            )
+
+    # 6. Early returns (client-off, operator-off, structured-output, logprobs) still preserve img_cur/img_hist telemetry
+    for req_early, op_en in (
+        ({"language_policy": {"mode": "off"}}, True),
+        ({}, False),
+        ({"response_format": {"type": "json_object"}}, True),
+        ({"logprobs": True}, True),
+    ):
+        pe = resolve_language_plan(
+            req_early, msgs, operator_enabled=op_en, engine_certified=True, image_input_certified=True,
+        )
+        assert pe.img_cur is False and pe.img_hist is True
+
+    # 7. Telemetry records img_cur & img_hist booleans
+    tlog = tmp_path / "telem.jsonl"
+    append_routing_telemetry(p_cur, tools_present=True, n_tools=10, n_messages=3, log_path=str(tlog))
+    rec = json.loads(tlog.read_text(encoding="utf-8").strip())
+    assert rec["img_cur"] is True and rec["img_hist"] is False
 
 
 def test_allow_structured_opt_in_and_fail_closed_contract():
@@ -605,13 +726,19 @@ def test_stage2_ch_tool_patch_wires_lang_tool_and_no_mthr_mask():
     fake_server = (
         'from serve import logit_bias as bias_api  # noqa: E402\n'
         'class E:\n'
+        '    def _update_info(self, fields):\n'
+        '        self.info.update(fields)\n'
+        '    def restart(self, info):\n'
+        '        self.info = {**info, **self.info}\n'
         '    def k(self, keys, sampling):\n'
         '        return keys + StrataEngine.projection_key(sampling) + bias_api.engine_key(sampling.get("logit_bias"))\n'
         'class S:\n'
         '    def prepare(self, req, messages, tools, kwargs):\n'
-        '        # Cached tool images are references in browser history, never arbitrary file paths or huge base64 strings.\n'
+        '        fetched = self._note_unreadable_tool_images(messages, cancel)\n'
         '        return messages\n'
         '    def run(self, ids, thinking, tools, max_new, sampling, cancel, force, declared_only, deferred):\n'
+        '        if inkling_images:\n'
+        '            sampling = {**(sampling or {}), "strata_inkling_images": list(inkling_images)}\n'
         '        if True:\n'
         '            yield from self._run(ids, thinking, tools, max_new, sampling, cancel, force, declared_only, deferred)\n'
         'class H:\n'

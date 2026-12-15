@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://burntgogi.github.io/qwen4-35B-lang-output/"><strong>Interactive Guide (EN)</strong></a> ·
   <a href="https://burntgogi.github.io/qwen4-35B-lang-output/index.ko.html">인터랙티브 가이드 (KO)</a> ·
-  <a href="https://github.com/Burntgogi/qwen4-35B-lang-output/releases/tag/v0.4.0">v0.4.0 Release</a> ·
+  <a href="https://github.com/Burntgogi/qwen4-35B-lang-output/releases/tag/v0.4.1">v0.4.1 Release</a> ·
   <a href="docs/benchmarks.md">Benchmarks</a> ·
   <a href="docs/configuration.md">API &amp; Config</a> ·
   <a href="docs/workflow.md">Flowcharts</a>
@@ -19,7 +19,7 @@
 
 ---
 
-## Key Highlights (`v0.4.0`)
+## Key Highlights (`v0.4.1`)
 
 | Metric | Measured Result |
 | --- | --- |
@@ -27,8 +27,8 @@
 | **Dual RTX 3090 (DFlash2, `0.1.77`)** | **223.1 tok/s** decode · **8,486 tok/s** 15K prefill · **1,962** live GPU blocks / **1,165** MTHR rescues |
 | **`q4lp-profile-v4` Non-ASCII Latin Block (`v0.4.0`)** | Non-Latin primary profiles (`ko`, `ko-cjk`, `ja`, `zh-*`, `ru`, `uk`, `sr-Cyrl`) block all 1,440 non-ASCII `Latn` codepoints (`cụ`, `nhóm`, `görün`, `Đ`, `café`, fullwidth Latin) while keeping ASCII 52 letters &amp; `Zyyy` symbols (`° × —`). Requires `.q4lp` table recompile. |
 | **`CHAN_THINK` &amp; `CH_TOOL` (`v0.4.0`)** | Dedicated `<think>…</think>` pass-through (UTF-8 boundary guard, MTHR suppressed) + unified per-turn forward channel detection (forced `<tool_call>` &amp; wrap-up 2nd pass) + opt-in `tool_policy="ascii_plus_target"` for protected Korean tool-body writes |
-| **Routing, Loader &amp; Safety (`v0.3.1`–`v0.4.0`)** | SHA-256 manifest + tokenizer binding on native load, thread-safe policy caches, `Translate ... from <src> to <dst>` directive parsing, cautionary Han exclusion (`东西/然后`), float32 MTHR saturation, `sealed` fail-closed on Strata `Service.run` |
-| **Automated Suite** | `pytest` **107 passed** (incl. loader/benchmark security suite, full 248K vocab + Strata patch, and C++20 `spec=6` `CHAN_THINK`/`CH_TOOL`/`STRATA_FOLLOW` barrier harness) |
+| **Routing, `GENI` &amp; Safety (`v0.3.1`–`v0.4.1`)** | Certified non-batch Qwen `GENI` image-input support (`INFO q4lp_geni=1` handshake + restart downgrade reset + text preservation in `text+image` turns), SHA-256 manifest + tokenizer binding, thread-safe policy caches, `Translate ... from <src> to <dst>` directive parsing, cautionary Han exclusion (`东西/然后`), float32 MTHR saturation, `sealed` fail-closed on Strata `Service.run` |
+| **Automated Suite** | `pytest` **108 passed** (incl. loader/benchmark security suite, full 248K vocab + Strata patch, multimodal `GENI` handshake/routing regressions, and C++20 `spec=6` `CHAN_THINK`/`CH_TOOL`/`STRATA_FOLLOW` barrier harness) |
 
 ## Quick Start
 
@@ -36,7 +36,7 @@ Requires Linux, CUDA (`nvcc` 12.x/13.x), CMake, Ninja/Make, Git, Python 3.12+, a
 
 ```bash
 # 1. Prepare isolated runtime & compile .q4lp tables (original Strata checkout stays untouched)
-RUNTIME="$HOME/.local/share/qwen4-35B-lang-output/v0.4.0"
+RUNTIME="$HOME/.local/share/qwen4-35B-lang-output/v0.4.1"
 python3 release.py prepare --strata /path/to/Strata --pack /path/to/qwen4-pack \
   --runtime "$RUNTIME" --profiles ko,ko-cjk,en,ru,ja,zh-Hans,zh-Hant
 

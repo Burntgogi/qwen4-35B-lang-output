@@ -493,6 +493,10 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
         # 4. generate.cpp: full request parsing, policy loading, WindowScope on run() & pl_finish(), AND post-STRATA_FOLLOW commit_barrier!
         "engine/src/program/generate.cpp": ('#include "qwen4_strata_bridge.hpp"\n', [
             (
+                '            std::printf("INFO logit_bias=1 ',
+                '            std::printf("INFO logit_bias=1 q4lp_geni=1 ',
+            ),
+            (
                 "            bool req_bias_present = false;",
                 "            bool req_bias_present = false;\n"
                 "            std::string req_lang_profile;\n"
@@ -529,9 +533,9 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "            uint16_t q4lp_bad_rows = 0u;\n"
                 "            qwen4::strata_bridge::RequestTelemetry q4lp_tel;\n"
                 "            if (!req_lang_profile.empty()) {\n"
-                "                if (geni || req_prefill_only || req_bias_present || req_logprobs >= 0 || o.batch ||\n"
+                "                if (req_prefill_only || req_bias_present || req_logprobs >= 0 || o.batch ||\n"
                 "                    (use_mtp && mtp.coupled())) {\n"
-                "                    std::printf(\"ERR lang_profile requires text path without batch/logprobs/logit_bias/coupled-mtp\\n\");\n"
+                "                    std::printf(\"ERR lang_profile requires non-batch path without prefill-only/logprobs/logit_bias/coupled-mtp\\n\");\n"
                 "                    continue;\n"
                 "                }\n"
                 "                std::string q4lp_err;\n"
@@ -642,11 +646,12 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "        return frozenset(p.stem for p in Path(d).glob(\"*.q4lp\") if p.is_file())\n"
                 "    except OSError:\n"
                 "        return frozenset()\n\n"
-                "def _q4lp_admit_and_guard(req, messages, *, operator_enabled, engine_certified, registered_tools=frozenset(), tools_present=False):\n"
+                "def _q4lp_admit_and_guard(req, messages, *, operator_enabled, engine_certified, image_input_certified=False, registered_tools=frozenset(), tools_present=False):\n"
                 "    plan = resolve_language_plan(\n"
                 "        req, messages, operator_enabled=operator_enabled, engine_certified=engine_certified,\n"
                 "        tools_present=tools_present, default_profile=os.environ.get(\"STRATA_DEFAULT_PROFILE\"),\n"
                 "        available_profiles=_q4lp_available_profiles(),\n"
+                "        image_input_certified=image_input_certified,\n"
                 "    )\n"
                 "    if plan.mode == \"sealed\":\n"
                 "        raise ValueError(\"sealed mode is unsupported on Strata Service.run path\")\n"
@@ -655,8 +660,19 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "    return plan, guard",
             ),
             (
+                "        self.info.update(fields)",
+                "        if \"logit_bias\" in fields and \"q4lp_geni\" not in fields:\n"
+                "            fields[\"q4lp_geni\"] = 0\n"
+                "        self.info.update(fields)",
+            ),
+            (
+                "        self.info = {**info, **self.info}",
+                "        info.pop(\"q4lp_geni\", None)\n"
+                "        self.info = {**info, **self.info}",
+            ),
+            (
                 '        return keys + StrataEngine.projection_key(sampling) + bias_api.engine_key(sampling.get("logit_bias"))',
-                '        if sampling.get("_strata_lang_profile") and not sampling.get("strata_img_keys") and not sampling.get("strata_hy4_images"):\n'
+                '        if sampling.get("_strata_lang_profile") and not sampling.get("strata_hy4_images") and not sampling.get("strata_inkling_images"):\n'
                 '            keys += f" lang_profile={sampling[\'_strata_lang_profile\']}"\n'
                 '            if sampling.get("_strata_lang_sha256"):\n'
                 '                keys += " lang_sha256=" + sampling["_strata_lang_sha256"]\n'
@@ -681,18 +697,32 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 '        return keys + StrataEngine.projection_key(sampling) + bias_api.engine_key(sampling.get("logit_bias"))',
             ),
             (
-                "        # Cached tool images are references in browser history, never arbitrary file paths or huge base64 strings.",
+                "        fetched = self._note_unreadable_tool_images(messages, cancel)",
+                "        fetched = self._note_unreadable_tool_images(messages, cancel)\n"
                 "        if isinstance(req, dict):\n"
-                "            req.pop(\"_strata_lang_profile\", None)\n"
-                "            req.pop(\"_strata_lang_sha256\", None)\n"
+                "            for _qk in (\"_strata_lang_profile\", \"_strata_lang_sha256\", \"strata_img_keys\", \"strata_hy4_images\", \"strata_inkling_images\"):\n"
+                "                req.pop(_qk, None)\n"
                 "            _t_names = []\n"
                 "            for _t in (tools or []):\n"
                 "                if isinstance(_t, dict):\n"
                 "                    if isinstance(_t.get(\"name\"), str): _t_names.append(_t[\"name\"])\n"
                 "                    elif isinstance(_t.get(\"function\"), dict) and isinstance(_t[\"function\"].get(\"name\"), str): _t_names.append(_t[\"function\"][\"name\"])\n"
                 "            _reg_tools = frozenset(_t_names)\n"
-                "            _eng_ok = isinstance(self.engine, StrataEngine) and not getattr(self.engine, \"batch\", 0) and not getattr(self.engine, \"split_engine\", False)\n"
-                "            _qplan, _qguard = _q4lp_admit_and_guard(req, messages, operator_enabled=_q4lp_operator_enabled(), engine_certified=_eng_ok, registered_tools=_reg_tools, tools_present=bool(tools))\n"
+                "            _eng_ok = (\n"
+                "                isinstance(self.engine, StrataEngine)\n"
+                "                and not getattr(self.engine, \"batch\", 0)\n"
+                "                and not getattr(self.engine, \"split_engine\", False)\n"
+                "                and not getattr(self.engine, \"hy4_engine\", False)\n"
+                "                and not getattr(self.engine, \"inkling_engine\", False)\n"
+                "                and not getattr(self.engine, \"ling32_engine\", False)\n"
+                "                and not getattr(self.engine, \"q4s_engine\", False)\n"
+                "            )\n"
+                "            _img_ok = (\n"
+                "                _eng_ok\n"
+                "                and (getattr(self.engine, \"info\", None) or {}).get(\"q4lp_geni\") == 1\n"
+                "                and type(getattr(self, \"vision\", None)).__name__ != \"Hy4FlashPictures\"\n"
+                "            )\n"
+                "            _qplan, _qguard = _q4lp_admit_and_guard(req, messages, operator_enabled=_q4lp_operator_enabled(), engine_certified=_eng_ok, image_input_certified=_img_ok, registered_tools=_reg_tools, tools_present=bool(tools))\n"
                 "            append_routing_telemetry(_qplan, tools_present=bool(tools), n_tools=len(tools or []), n_messages=len(messages))\n"
                 "            req[\"_strata_lang_header\"] = _qplan.header_value\n"
                 "            if _qplan.profile:\n"
@@ -753,8 +783,27 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "                    if messages and isinstance(messages[0], dict) and messages[0].get(\"role\") == \"system\" and isinstance(messages[0].get(\"content\"), str):\n"
                 "                        messages = [{**messages[0], \"content\": _qplan.directive + \"\\n\" + messages[0][\"content\"]}, *messages[1:]]\n"
                 "                    else:\n"
-                "                        messages = [{\"role\": \"system\", \"content\": _qplan.directive}, *messages]\n"
-                "        # Cached tool images are references in browser history, never arbitrary file paths or huge base64 strings.",
+                "                        messages = [{\"role\": \"system\", \"content\": _qplan.directive}, *messages]",
+            ),
+            (
+                "        if inkling_images:\n"
+                "            sampling = {**(sampling or {}), \"strata_inkling_images\": list(inkling_images)}",
+                "        if inkling_images:\n"
+                "            sampling = {**(sampling or {}), \"strata_inkling_images\": list(inkling_images)}\n"
+                "        if isinstance(sampling, dict) and sampling.get(\"_strata_lang_profile\"):\n"
+                "            _bad_mm = (\n"
+                "                bool(hy4_images) or bool(inkling_images)\n"
+                "                or bool(sampling.get(\"strata_hy4_images\")) or bool(sampling.get(\"strata_inkling_images\"))\n"
+                "                or (bool(emb) and ((getattr(self.engine, \"info\", None) or {}).get(\"q4lp_geni\") != 1 or type(getattr(self, \"vision\", None)).__name__ == \"Hy4FlashPictures\"))\n"
+                "            )\n"
+                "            if _bad_mm:\n"
+                "                if emb:\n"
+                "                    try: os.unlink(emb)\n"
+                "                    except OSError: pass\n"
+                "                if hasattr(self, \"_drop_hy4_images\"):\n"
+                "                    if hy4_images: self.embeddings.hy4 = self._drop_hy4_images(hy4_images)\n"
+                "                    if inkling_images: self.embeddings.inkling = self._drop_hy4_images(inkling_images)\n"
+                "                raise ValueError(\"language_policy: uncertified multimodal image path cannot run with active lang_profile\")",
             ),
             (
                 "            yield from self._run(ids, thinking, tools, max_new, sampling, cancel, force, declared_only, deferred)",
