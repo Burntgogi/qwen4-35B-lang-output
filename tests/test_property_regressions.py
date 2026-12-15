@@ -140,15 +140,55 @@ def test_bug_qwen38_token231_split_hangul_vs_han():
 
 
 def test_bug_qwen4_token238_latin_vs_cyrillic_shared_continuation():
-    """Bug (Design §11): byte 0x90 completes Latin 'Đ' after c4 (VALID in ko/en)
-    and Cyrillic 'А' after d0 (FORBIDDEN in ko/en, VALID in ru)."""
-    for prof, cyrl_ok in (("ko", False), ("en", False), ("ru", True)):
+    """Bug (Design §11 + v4 ascii_latin_only): byte 0x90 completes Latin 'Đ' after c4
+    (VALID in Latin-primary en; FORBIDDEN in ascii_latin_only ko/ru) and Cyrillic 'А' after d0 (VALID in ru only)."""
+    for prof, lat_ext_ok, cyrl_ok in (("en", True, False), ("ko", False, False), ("ru", False, True)):
         eng = _ENGINES[prof]
         s_lat = eng.step_bytes(0, b"\xc4")
-        assert s_lat != INVALID_STATE
-        assert eng.step_bytes(s_lat, b"\x90") == 1  # Latin Đ always allowed
+        if lat_ext_ok:
+            assert s_lat != INVALID_STATE
+            assert eng.step_bytes(s_lat, b"\x90") == 1
+        else:
+            assert s_lat == INVALID_STATE
         s_cyr = eng.step_bytes(0, b"\xd0\x90")
         assert (s_cyr < eng.num_roots) == cyrl_ok
+
+
+def test_v4_ascii_latin_only_blocks_non_ascii_latin_keeps_symbols():
+    """Non-Latin primary profiles block all 1,440 non-ASCII Latin chars (Vietnamese/Turkish/Spanish) while keeping ASCII & Zyyy symbols."""
+    from qwen4_lang_policy.ucd import PROFILES, CP_FORBIDDEN, build_cp_class_table, load_ucd
+    db = load_ucd()
+    latn_id = db.script_codes.index("Latn")
+    for prof in ("ko", "ko-cjk", "ja", "zh-Hans", "zh-Hant", "ru", "uk", "sr-Cyrl"):
+        assert PROFILES[prof].ascii_latin_only is True
+        assert PROFILES[prof].version == "q4lp-profile-v4"
+        cls, _ = build_cp_class_table(prof)
+        non_ascii_latn = int(((db.script_id[0x80:] == latn_id) & (cls[0x80:] != CP_FORBIDDEN)).sum())
+        ascii_latn = int(((db.script_id[:0x80] == latn_id) & (cls[:0x80] != CP_FORBIDDEN)).sum())
+        assert non_ascii_latn == 0, f"{prof} still allows {non_ascii_latn} non-ASCII Latin codepoints"
+        assert ascii_latn == 52
+    eng_ko = _ENGINES["ko"]
+    for bad in ("cụ", "nhóm", "görün", "bí", "clássico", "Đ", "café", "Ａ"):
+        assert eng_ko.step_bytes(0, bad.encode()) == INVALID_STATE
+    for good in ("hello", "°", "×", "—", "μ", "Ω", "π", "한글"):
+        assert eng_ko.step_bytes(0, good.encode()) != INVALID_STATE
+
+
+def test_mthr_float32_saturation_counterexample():
+    """v=nextafterf(FLT_MAX,0), delta=3*2^103 overflows naive addition to +inf; fminf saturates to FLT_MAX."""
+    vp = VocabPack.from_raw([b"a", "한".encode(), "三".encode(), b"<|im_end|>"], [1, 1, 1, 3], {3})
+    eng_ko = PolicyEngine("ko", vp)
+    fmax = np.float32(np.finfo(np.float32).max)
+    v_edge = np.nextafter(fmax, np.float32(0.0))
+    delta = np.float32(3.0 * (2.0 ** 103))
+    with np.errstate(over="ignore"):
+        assert np.isinf(np.float32(v_edge + delta))  # verify counterexample overflows raw float32
+    logits = np.full(eng_ko.vocab_size, -10.0, dtype=np.float32)
+    hang_id, han_id = 1, 2
+    logits[hang_id] = v_edge
+    logits[han_id] = fmax
+    st, tok, trig = eng_ko.sample_greedy_mthr(logits, 0, 5, float(delta))
+    assert st == STATUS_OK and tok == hang_id and trig is True
 
 
 def test_bug_cyrillic_homoglyphs_and_supplementary_han():

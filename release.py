@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 
 from qwen4_lang_policy import PolicyEngine, VocabPack, patch_strata_01751
+from qwen4_lang_policy.ucd import PROFILES
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_PROFILES = ("ko", "ko-cjk", "en", "de", "ru", "ja", "zh-Hans", "zh-Hant")
@@ -165,6 +166,7 @@ def cmd_prepare(args: argparse.Namespace) -> int:
             manifest_tables[prof] = {
                 "file": out_file.name,
                 "sha256": hashlib.sha256(blob).hexdigest(),
+                "profile_version": PROFILES[prof].version,
                 "asset_fingerprint": eng.compile_asset_fingerprint,
                 "states": eng.num_states,
                 "mask_bytes": eng.runtime_bytes,

@@ -55,14 +55,18 @@ def test_real_qwen4_token231_and_token238_context_sensitivity(qwen4_vocab: Vocab
     assert eng_ko.advance_token(st_ed99, 231) == 1
     assert eng_ko.advance_token(0, 95724) == INVALID_STATE
 
-    # Token 238 (0x90) valid after 128 ('c4' -> 'Đ'), INVALID after 140 ('d0' -> 'А') in ko!
-    st_c4 = eng_ko.advance_token(0, 128)
-    assert eng_ko.is_allowed(st_c4, 238, 0)
-    assert eng_ko.advance_token(st_c4, 238) == 1
+    # Token 238 (0x90) valid after 128 ('c4' -> 'Đ') in Latin-primary en, FORBIDDEN in ascii_latin_only ko/ru!
+    assert eng_ko.advance_token(0, 128) == INVALID_STATE
     assert eng_ko.advance_token(0, 140) == INVALID_STATE
+    eng_en = PolicyEngine("en", qwen4_vocab)
+    st_c4_en = eng_en.advance_token(0, 128)
+    assert st_c4_en >= eng_en.num_roots
+    assert eng_en.is_allowed(st_c4_en, 238, 0)
+    assert eng_en.advance_token(st_c4_en, 238) == 1
 
-    # In Russian profile, 140 ('d0') + 238 ('90') -> 'А' lands on Cyrillic base root (2)!
+    # In Russian profile, 128 ('c4') is forbidden (ascii_latin_only), 140 ('d0') + 238 ('90') -> 'А' lands on Cyrillic base root (2)!
     eng_ru = PolicyEngine("ru", qwen4_vocab)
+    assert eng_ru.advance_token(0, 128) == INVALID_STATE
     st_d0 = eng_ru.advance_token(0, 140)
     assert st_d0 >= eng_ru.num_roots
     assert eng_ru.is_allowed(st_d0, 238, 0)
@@ -121,9 +125,11 @@ def test_real_strata_01751_executable_patch_hooks():
     assert "q4lp_mask_head_logits_gpu(" in patched["engine/src/core/verify.cpp"]
     assert "q4lp_sentinel_guard_and_reset_gpu(" in patched["engine/src/core/verify.cpp"]
     assert "qwen4::strata_bridge::commit_barrier(*q4lp_active_policy" in patched["engine/src/program/generate.cpp"]
-    assert "qwen4::strata_bridge::detect_prompt_think(ids.data(), ids.size(), q4lp_think)" in patched["engine/src/program/generate.cpp"]
+    assert "qwen4::strata_bridge::detect_turn_initial_channel(" in patched["engine/src/program/generate.cpp"]
+    assert "qwen4::strata_bridge::parse_lang_allow_checked(" in patched["engine/src/program/generate.cpp"]
     assert "qwen4::strata_bridge::get_normal_byte_bits_u32(*q4lp_win->policy)" in patched["engine/src/core/verify.cpp"]
     assert "def _q4lp_admit_and_guard(" in patched["terminal/serve/server.py"]
+    assert "sealed mode is unsupported on Strata Service.run path" in patched["terminal/serve/server.py"]
     assert "_qguard.feed_typed_visible(_qp.text)" in patched["terminal/serve/server.py"]
-    assert "STRATA_Q4LP_THINK_ALLOW_TOOL" in patched["terminal/serve/server.py"]
+    assert "_strata_lang_turn_tok" in patched["terminal/serve/server.py"]
     assert "X-Strata-Lang-Policy" in patched["terminal/serve/server.py"]

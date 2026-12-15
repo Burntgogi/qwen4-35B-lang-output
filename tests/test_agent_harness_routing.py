@@ -6,6 +6,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+import pytest
+
 from qwen4_lang_policy import append_routing_telemetry, patch_strata_01751, resolve_language_plan
 
 
@@ -625,9 +627,76 @@ def test_stage2_ch_tool_patch_wires_lang_tool_and_no_mthr_mask():
     assert "lang_tool=" in patched
     assert "_strata_lang_tool" in patched
     assert "lang_think=" in patched
-    assert "_strata_lang_think_pair" in patched
-    assert "_start_in_think" in patched
+    assert "_strata_lang_think" in patched
+    assert "lang_turn_tok=" in patched
+    assert "sealed mode is unsupported on Strata Service.run path" in patched
     assert "_q4lp_available_profiles" in patched
     assert "feed_typed_visible" in patched
+
+
+def test_translation_directive_and_cautionary_han_and_tool_policy_routing():
+    # 1. English translation directive with Windows path + from English to Korean -> explicit ko, MTHR ON!
+    p_en_tr = resolve_language_plan(
+        {},
+        [{"role": "user", "content": r"Translate the file C:\work2\idol mode\ee_work\subbatches\sub_018.txt from English to Korean, then verify and fix it."}],
+        operator_enabled=True, engine_certified=True, tools_present=True, default_profile="ko-open",
+        available_profiles=frozenset(("ko", "ko-cjk", "en", "ja")),
+    )
+    assert p_en_tr.mode == "strict" and p_en_tr.profile == "ko" and p_en_tr.reason == "explicit-directive" and p_en_tr.use_mthr is True
+
+    # Same prompt with no default_profile and no tools -> still ko (not en or off/abstain!)
+    p_en_tr2 = resolve_language_plan(
+        {},
+        [{"role": "user", "content": r"Translate the file C:\work2\sub_018.txt from English to Korean and keep tokens."}],
+        operator_enabled=True, engine_certified=True, tools_present=False,
+    )
+    assert p_en_tr2.profile == "ko" and p_en_tr2.reason == "explicit-directive" and p_en_tr2.use_mthr is True
+
+    # 2. Cautionary Han examples inside Korean warning turn do NOT misroute to ko-cjk
+    p_caut = resolve_language_plan(
+        {},
+        [{"role": "user", "content": "한자 누출 주의 东西/然后 같은 파편이 섞이지 않게 확인해줘"}],
+        operator_enabled=True, engine_certified=True,
+        available_profiles=frozenset(("ko", "ko-cjk")),
+    )
+    assert p_caut.profile == "ko" and p_caut.use_mthr is True
+
+    # Genuine Chinese classical quote in Korean question STILL upgrades to ko-cjk
+    p_real_han = resolve_language_plan(
+        {},
+        [{"role": "user", "content": "다음 논어 원문 學而時習之不亦說乎 해석해줘"}],
+        operator_enabled=True, engine_certified=True,
+        available_profiles=frozenset(("ko", "ko-cjk")),
+    )
+    assert p_real_han.profile == "ko-cjk"
+
+    # 3. Bare "to Korean" without translate verb must NOT false-trigger explicit-directive
+    p_bare = resolve_language_plan(
+        {},
+        [{"role": "user", "content": "I sent a note to Korean colleagues yesterday about the release schedule."}],
+        operator_enabled=True, engine_certified=True, tools_present=False,
+    )
+    assert p_bare.profile == "en"
+
+    # 4. tool_policy=ascii_plus_target requires explicit target='ko'; fails closed otherwise
+    p_tp = resolve_language_plan(
+        {"language_policy": {"mode": "strict", "target": "ko", "tool_policy": "ascii_plus_target"}},
+        [{"role": "user", "content": "번역해"}],
+        operator_enabled=True, engine_certified=True, tools_present=True,
+    )
+    assert p_tp.tool_policy == "ascii_plus_target" and ";tool=protected" in p_tp.header_value
+
+    with pytest.raises(ValueError, match="tool_policy"):
+        resolve_language_plan(
+            {"language_policy": {"mode": "auto", "tool_policy": "ascii_plus_target"}},
+            [{"role": "user", "content": "번역해"}],
+            operator_enabled=True, engine_certified=True, tools_present=True,
+        )
+    with pytest.raises(ValueError, match="tool_policy"):
+        resolve_language_plan(
+            {"language_policy": {"mode": "strict", "target": "ja", "tool_policy": "ascii_plus_target"}},
+            [{"role": "user", "content": "翻訳して"}],
+            operator_enabled=True, engine_certified=True, tools_present=True,
+        )
 
 

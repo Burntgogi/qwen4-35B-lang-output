@@ -499,6 +499,7 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "            std::string req_lang_allow;\n"
                 "            std::string req_lang_tool;\n"
                 "            std::string req_lang_think;\n"
+                "            int64_t req_lang_turn_tok = -1;\n"
                 "            float req_lang_mthr = 0.0f;\n"
                 "            float req_lang_margin = 0.5f;",
             ),
@@ -508,6 +509,7 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "                    else if (key == \"lang_allow\") req_lang_allow = tok.substr(eq + 1);\n"
                 "                    else if (key == \"lang_tool\") req_lang_tool = tok.substr(eq + 1);\n"
                 "                    else if (key == \"lang_think\") req_lang_think = tok.substr(eq + 1);\n"
+                "                    else if (key == \"lang_turn_tok\") req_lang_turn_tok = std::atoll(tok.c_str() + eq + 1);\n"
                 "                    else if (key == \"lang_mthr\") req_lang_mthr = fv;\n"
                 "                    else if (key == \"lang_margin\") req_lang_margin = fv;\n"
                 "                    else if (key == \"pen_from\") req_pen_from = std::atoll(tok.c_str() + eq + 1);",
@@ -536,28 +538,20 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "                    std::printf(\"ERR lang_profile: %s\\n\", q4lp_err.c_str());\n"
                 "                    continue;\n"
                 "                }\n"
-                "                if (!req_lang_allow.empty())\n"
-                "                    qwen4::strata_bridge::parse_lang_allow(req_lang_allow, (uint32_t) n_vocab, q4lp_extra_allow);\n"
                 "                if (!req_lang_tool.empty()) {\n"
                 "                    if (!qwen4::strata_bridge::parse_lang_tool(req_lang_tool, (uint32_t) n_vocab, q4lp_tool)) {\n"
-                "                        std::printf(\"ERR lang_tool: invalid open,close token IDs\\n\");\n"
+                "                        std::printf(\"ERR lang_tool: invalid open,close[,protected] params\\n\");\n"
                 "                        continue;\n"
-                "                    }\n"
-                "                    if (!qwen4::strata_bridge::is_extra_allowed(&q4lp_extra_allow, q4lp_tool.open_id)) {\n"
-                "                        q4lp_extra_allow.push_back(q4lp_tool.open_id);\n"
-                "                        std::sort(q4lp_extra_allow.begin(), q4lp_extra_allow.end());\n"
                 "                    }\n"
                 "                }\n"
                 "                if (!req_lang_think.empty()) {\n"
                 "                    if (!qwen4::strata_bridge::parse_lang_think(req_lang_think, (uint32_t) n_vocab, q4lp_think, q4lp_start_in_think)) {\n"
-                "                        std::printf(\"ERR lang_think: invalid open,close[,start,min_vis,allow_tool,allow_eos] params\\n\");\n"
+                "                        std::printf(\"ERR lang_think: invalid open,close[,start] params\\n\");\n"
                 "                        continue;\n"
                 "                    }\n"
-                "                    if (!qwen4::strata_bridge::is_extra_allowed(&q4lp_extra_allow, q4lp_think.tokens.open_id)) {\n"
-                "                        q4lp_extra_allow.push_back(q4lp_think.tokens.open_id);\n"
-                "                        std::sort(q4lp_extra_allow.begin(), q4lp_extra_allow.end());\n"
-                "                    }\n"
                 "                }\n"
+                "                if (!req_lang_allow.empty())\n"
+                "                    qwen4::strata_bridge::parse_lang_allow_checked(req_lang_allow, *q4lp_active_policy, q4lp_extra_allow, q4lp_tool, q4lp_think);\n"
                 "            }\n"
                 "            std::string emb_path;\n"
                 "            if (geni && endp != nullptr) {",
@@ -565,14 +559,10 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
             (
                 "            const int64_t n = (int64_t) ids.size();",
                 "            const int64_t n = (int64_t) ids.size();\n"
-                "            if (q4lp_active_policy && q4lp_think.enabled()) {\n"
-                "                // Engine-side single source of truth on EVERY generation pass (including reasoning-budget wrap-up 2nd pass!):\n"
-                "                q4lp_ch_state = qwen4::strata_bridge::ChannelState{};\n"
-                "                q4lp_ch_state.chan = qwen4::strata_bridge::detect_prompt_think(ids.data(), ids.size(), q4lp_think)\n"
-                "                    ? qwen4::strata_bridge::CHAN_THINK : qwen4::strata_bridge::CHAN_VIS;\n"
-                "                if (q4lp_ch_state.chan == qwen4::strata_bridge::CHAN_THINK && max_new < (int64_t) q4lp_think.min_vis_reserve + 1) {\n"
-                "                    q4lp_think.min_vis_reserve = (max_new > 1) ? (uint32_t) (max_new - 1) : 0u;\n"
-                "                }\n"
+                "            if (q4lp_active_policy && (q4lp_tool.enabled() || q4lp_think.enabled())) {\n"
+                "                // Engine-side single source of truth on EVERY generation pass (including forced <tool_call>, TOOL-only, and wrap-up 2nd pass!):\n"
+                "                q4lp_ch_state = qwen4::strata_bridge::detect_turn_initial_channel(\n"
+                "                    ids.data(), ids.size(), q4lp_tool, q4lp_think, req_lang_turn_tok);\n"
                 "            }",
             ),
             (
@@ -655,6 +645,8 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "        tools_present=tools_present, default_profile=os.environ.get(\"STRATA_DEFAULT_PROFILE\"),\n"
                 "        available_profiles=_q4lp_available_profiles(),\n"
                 "    )\n"
+                "    if plan.mode == \"sealed\":\n"
+                "        raise ValueError(\"sealed mode is unsupported on Strata Service.run path\")\n"
                 "    _glits = plan.preserve_literals\n"
                 "    guard = VisibleStreamGuard(plan.profile, allowed_literals=_glits, literal_max_occurrences=(32,) * len(_glits), registered_tools=registered_tools, allow_thinking=plan.allow_thinking) if plan.profile else None\n"
                 "    return plan, guard",
@@ -678,6 +670,9 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 '            think_ch = sampling.get("_strata_lang_think")\n'
                 '            if isinstance(think_ch, str) and think_ch:\n'
                 '                keys += f" lang_think={think_ch}"\n'
+                '            turn_tok = sampling.get("_strata_lang_turn_tok")\n'
+                '            if isinstance(turn_tok, int) and turn_tok >= 0:\n'
+                '                keys += f" lang_turn_tok={turn_tok}"\n'
                 '        return keys + StrataEngine.projection_key(sampling) + bias_api.engine_key(sampling.get("logit_bias"))',
             ),
             (
@@ -701,33 +696,27 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
                 "                _allow_ids = set()\n"
                 "                _tok_obj = getattr(self, \"tok\", None)\n"
                 "                if _tok_obj is not None and hasattr(_tok_obj, \"encode\"):\n"
-                "                    _ctrl_toks = []\n"
+                "                    try:\n"
+                "                        _im = _tok_obj.encode(\"<|im_start|>\", parse_special=True)\n"
+                "                        if len(_im) == 1:\n"
+                "                            req[\"_strata_lang_turn_tok\"] = int(_im[0])\n"
+                "                    except Exception:\n"
+                "                        pass\n"
                 "                    if _qplan.allow_thinking or thinking_enabled(kwargs):\n"
                 "                        try:\n"
                 "                            _tho = _tok_obj.encode(\"<think>\", parse_special=True)\n"
                 "                            _thc = _tok_obj.encode(\"</think>\", parse_special=True)\n"
                 "                            if len(_tho) == 1 and len(_thc) == 1 and int(_tho[0]) != int(_thc[0]):\n"
-                "                                req[\"_strata_lang_think_pair\"] = (int(_tho[0]), int(_thc[0]))\n"
-                "                                _allow_ids.add(int(_tho[0]))\n"
-                "                            else:\n"
-                "                                _ctrl_toks.extend((\"<think>\", \"</think>\"))\n"
+                "                                req[\"_strata_lang_think\"] = f\"{int(_tho[0])},{int(_thc[0])}\"\n"
                 "                        except Exception:\n"
-                "                            _ctrl_toks.extend((\"<think>\", \"</think>\"))\n"
+                "                            pass\n"
                 "                    if tools:\n"
                 "                        try:\n"
                 "                            _to = _tok_obj.encode(\"<tool_call>\", parse_special=True)\n"
                 "                            _tc = _tok_obj.encode(\"</tool_call>\", parse_special=True)\n"
                 "                            if len(_to) == 1 and len(_tc) == 1 and int(_to[0]) != int(_tc[0]):\n"
-                "                                req[\"_strata_lang_tool\"] = f\"{int(_to[0])},{int(_tc[0])}\"\n"
-                "                                _allow_ids.add(int(_to[0]))\n"
-                "                            else:\n"
-                "                                _ctrl_toks.extend((\"<tool_call>\", \"</tool_call>\"))\n"
-                "                        except Exception:\n"
-                "                            _ctrl_toks.extend((\"<tool_call>\", \"</tool_call>\"))\n"
-                "                    for _ct in _ctrl_toks:\n"
-                "                        try:\n"
-                "                            _cids = _tok_obj.encode(_ct, parse_special=True)\n"
-                "                            if len(_cids) == 1: _allow_ids.add(int(_cids[0]))\n"
+                "                                _tprot = \",1\" if _qplan.tool_policy == \"ascii_plus_target\" else \"\"\n"
+                "                                req[\"_strata_lang_tool\"] = f\"{int(_to[0])},{int(_tc[0])}{_tprot}\"\n"
                 "                        except Exception:\n"
                 "                            pass\n"
                 "                    _pres_added = 0\n"
@@ -759,21 +748,6 @@ def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None
             ),
             (
                 "            yield from self._run(ids, thinking, tools, max_new, sampling, cancel, force, declared_only, deferred)",
-                "            if isinstance(sampling, dict) and isinstance(sampling.get(\"_strata_lang_think_pair\"), tuple):\n"
-                "                _tho, _thc = sampling[\"_strata_lang_think_pair\"]\n"
-                "                _start_in_think = False\n"
-                "                for _pid in reversed(ids or ()):\n"
-                "                    if int(_pid) == _thc:\n"
-                "                        _start_in_think = False\n"
-                "                        break\n"
-                "                    if int(_pid) == _tho:\n"
-                "                        _start_in_think = True\n"
-                "                        break\n"
-                "                _cfg_min_vis = max(0, int(os.environ.get(\"STRATA_Q4LP_THINK_MIN_VIS\", \"1\")))\n"
-                "                _min_vis = _cfg_min_vis if max_new is None else min(_cfg_min_vis, max(0, int(max_new) - 1))\n"
-                "                _allow_tool = 1 if os.environ.get(\"STRATA_Q4LP_THINK_ALLOW_TOOL\", \"0\") == \"1\" else 0\n"
-                "                _allow_eos = 1 if os.environ.get(\"STRATA_Q4LP_THINK_ALLOW_EOS\", \"0\") == \"1\" else 0\n"
-                "                sampling = {**sampling, \"_strata_lang_think\": f\"{_tho},{_thc},{1 if _start_in_think else 0},{_min_vis},{_allow_tool},{_allow_eos}\"}\n"
                 "            _qguard = sampling.get(\"_strata_lang_guard\") if isinstance(sampling, dict) else None\n"
                 "            _qlast_content_ev = None\n"
                 "            for _qk, _qp in self._run(ids, thinking, tools, max_new, sampling, cancel, force, declared_only, deferred):\n"

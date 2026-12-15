@@ -464,6 +464,8 @@ struct CompiledPolicy {
         if (out_triggered) *out_triggered = 1;
 
         // Re-pick with +mthr_delta ONLY on target-script valid tokens (e.g. Hangul)!
+        if (!std::isfinite(mthr_delta) || mthr_delta < 0.0f) return STATUS_NON_FINITE;
+        const float fmax = std::numeric_limits<float>::max();
         float best_v = max_valid;
         uint32_t best_t = static_cast<uint32_t>(base_tok);
         for (uint32_t w = 0; w < bit_words; ++w) {
@@ -475,7 +477,7 @@ struct CompiledPolicy {
                 if (t >= vocab_size) break;
                 float v = logits[t];
                 if (std::isfinite(v)) {
-                    float adj = v + mthr_delta;
+                    float adj = std::fmin(v + mthr_delta, fmax);
                     if (adj > best_v || (adj == best_v && t < best_t)) { best_v = adj; best_t = t; }
                 }
             }
