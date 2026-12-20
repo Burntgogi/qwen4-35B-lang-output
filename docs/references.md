@@ -14,6 +14,6 @@
 
 ## License and Attribution
 
-- This project (add-on code, CUDA/C++ kernels, tests, benchmarks, and documentation) is licensed under the **[SE-PL-P-1.1](../LICENSE)** (`SPDX-License-Identifier: LicenseRef-Serio-Permissive-1.1`).
+- This project (add-on code, CUDA/C++ kernels, tests, benchmarks, and documentation) is licensed under the **[SE-PL-P-1.2](../LICENSE)** (`SPDX-License-Identifier: LicenseRef-Serio-Permissive-1.2`).
 - Strata-derived patch anchors retain the [Strata MIT License](../licenses/Strata-MIT.txt) (upstream: [Niko1221/Strata](https://github.com/Niko1221/Strata)).
 - Unicode Character Database files (`assets/ucd17/`) follow the [Unicode License v3](https://www.unicode.org/license.txt). See [NOTICE](../NOTICE) for full notices.

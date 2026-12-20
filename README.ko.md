@@ -75,8 +75,8 @@ STRATA_API_KEY="$YOUR_KEY" python3 smoke.py --port 18086
 - **[환경변수·요청 API·텔레메트리 집계](docs/configuration.md)** — `STRATA_DEFAULT_PROFILE`, `STRATA_LANG_TELEMETRY_LOG`, `allow_structured`, `preserve`
 - **[커뮤니티 누출 사례 검증](docs/community-verification.md)** — HuggingFace Qwen4 보고 사례 `OFF` vs `AUTO` 실측
 - **[보안·개인정보 감사](docs/security-audit.ko.md)** ([English](docs/security-audit.md))
-- **[참고 출처 및 라이선스](docs/references.md)** — 업스트림 출처, 비교 프로젝트, SE-PL-P-1.1 / Strata MIT / Unicode License v3 고지
+- **[참고 출처 및 라이선스](docs/references.md)** — 업스트림 출처, 비교 프로젝트, SE-PL-P-1.2 / Strata MIT / Unicode License v3 고지
 
 ---
 
-[SE-PL-P-1.1](LICENSE) 라이선스 · Qwen 3.8 Flash Next 자매 저장소: [Burntgogi/qwen38-fn-ko-output](https://github.com/Burntgogi/qwen38-fn-ko-output).
+[SE-PL-P-1.2](LICENSE) 라이선스 · Qwen 3.8 Flash Next 자매 저장소: [Burntgogi/qwen38-fn-ko-output](https://github.com/Burntgogi/qwen38-fn-ko-output).
