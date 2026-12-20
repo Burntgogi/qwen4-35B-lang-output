@@ -1,5 +1,5 @@
 qwen4-35B-lang-output (Multilingual Output Policy for Qwen4 on Strata)
-Licensed under the Apache License, Version 2.0 (see LICENSE).
+Licensed under the Serio Public License — Permissive 1.1 (see LICENSE).
 
 This project includes source patch anchors derived from Niko1221/Strata.
 Copyright (c) 2026 Niko1221 and the Strata contributors.

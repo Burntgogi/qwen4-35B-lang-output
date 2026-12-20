@@ -75,8 +75,8 @@ STRATA_API_KEY="$YOUR_KEY" python3 smoke.py --port 18086
 - **[Configuration, Request API & Telemetry](docs/configuration.md)** — All environment variables (`STRATA_DEFAULT_PROFILE`, `STRATA_LANG_TELEMETRY_LOG`, `allow_structured`, `preserve`)
 - **[Community Leakage Audit](docs/community-verification.md)** — Real HuggingFace Qwen4 discussion cases verified `OFF` vs `AUTO`
 - **[Security & Privacy Audit](docs/security-audit.md)** ([한국어](docs/security-audit.ko.md))
-- **[References & License](docs/references.md)** — Upstream credits, discussions, and Apache-2.0 / Strata MIT / Unicode License v3 notices
+- **[References & License](docs/references.md)** — Upstream credits, discussions, and SE-PL-P-1.1 / Strata MIT / Unicode License v3 notices
 
 ---
 
-Licensed under [Apache-2.0](LICENSE) · Sister repo for Qwen 3.8 Flash Next: [Burntgogi/qwen38-fn-ko-output](https://github.com/Burntgogi/qwen38-fn-ko-output).
+Licensed under [SE-PL-P-1.1](LICENSE) · Sister repo for Qwen 3.8 Flash Next: [Burntgogi/qwen38-fn-ko-output](https://github.com/Burntgogi/qwen38-fn-ko-output).
