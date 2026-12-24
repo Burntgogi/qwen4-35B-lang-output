@@ -1,4 +1,4 @@
-"""Deny-by-default checkpoint qualification registry, strict KV recovery guard, and REAL Strata 0.1.75.1-0.1.77 patcher."""
+"""Deny-by-default checkpoint qualification registry, strict KV recovery guard, and Strata 0.1.75.1–0.1.93 patcher."""
 from __future__ import annotations
 import ast
 from dataclasses import dataclass
@@ -195,10 +195,112 @@ def _sub1(src: str, pairs: list[tuple[str, str]], name: str) -> str:
 
 
 _VER_RUN_CALL_RE = re.compile(r"\bver\s*\.\s*run\s*\(")
+_STRATA_TREE_RUN = "                    ? ver.run_tree16(T, srv_tree16, p, decode_pool_fn, win_pool_user, outv.data(), err)\n"
+_STRATA_0181_INIT = (
+    "                bool run_ok = srv_round_tree\n" + _STRATA_TREE_RUN
+    + "                    : ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);"
+)
+
+
+def _adapt_strata_0181_specs(specs: dict, *, direct_slots: bool = False) -> None:
+    """Update both the source anchors and the code emitted for Strata 0.1.81."""
+    pipeline = "        ensure_full_logits(T, false);   // run()'s host-side sampling, Philox(seed, pos0 + t)\n"
+
+    def adapt_logits(snippet: str) -> str:
+        snippet = snippet.replace("ensure_head_logits(T);", "ensure_head_logits(T, false);")
+        return snippet.replace(pipeline, pipeline + "        ensure_head_logits(T, false);\n")
+
+    _, verify_pairs = specs["engine/src/core/verify.cpp"]
+    for index, (old, new) in enumerate(verify_pairs):
+        verify_pairs[index] = (adapt_logits(old), adapt_logits(new))
+
+    _, generate_pairs = specs["engine/src/program/generate.cpp"]
+    linear = "if (!ver.commit(a + 1, err)) {"
+    tree = "if (!(srv_round_tree ? ver.commit_tree16(srv_tree_path, a + 1, err) : ver.commit(a + 1, err))) {"
+    if direct_slots:
+        tree = "bool commit_ok = false;"
+    for index, (old, new) in enumerate(generate_pairs):
+        if linear in old:
+            generate_pairs[index] = (old.replace(linear, tree), new.replace(linear, tree))
+
+
+_STRATA_0193_INIT = "                bool run_ok = false;\n                const bool indexed = linear_on ? gen_plan.kernel == exec::Kernel::slot_rows : batch_direct_slot;"
+
+
+def _adapt_server_specs(pairs: list, source: str) -> None:
+    # Guard text after OpenCC conversion, before reasoning history and client delivery.
+    fetch = "self._note_unreadable_tool_images(messages, cancel)"
+    retained = "self._note_unreadable_tool_images(messages, cancel, retained)"
+    stream = (
+        "            for item in self._run_opencc(ids, thinking, tools, max_new, sampling, cancel, force, declared_only, deferred,\n"
+        '                                         **({"raw": True} if raw else {})):'
+    )
+    direct = "            for item in self._run(ids, thinking, tools, max_new, sampling, cancel, force, declared_only, deferred):"
+    if stream not in source and direct in source:
+        stream = direct
+    for index, (old, new) in enumerate(pairs):
+        if fetch in old and retained in source:
+            pairs[index] = (old.replace(fetch, retained), new.replace(fetch, retained))
+        elif "yield from self._run(" in old and stream in source:
+            guard = new.replace("in self._run(ids, thinking, tools, max_new, sampling, cancel, force, declared_only, deferred):", "in events:")
+            body = "\n".join("    " + line for line in guard.splitlines())
+            events = stream.replace("for item in ", "events = ").removesuffix(":")
+            pairs[index] = (stream, "            def _q4lp_visible(events):\n" + body + "\n" + events
+                            + "\n            for item in _q4lp_visible(events):")
+
+
+def _adapt_strata_0193_specs(specs: dict) -> None:
+    _adapt_strata_0181_specs(specs, direct_slots=True)
+    _, sampler = specs["engine/src/kernels/cuda/sampler.cu"]
+    for index, (old, new) in enumerate(sampler):
+        if "Without penalties" in old:
+            anchor = "    if (p.greedy || sampler_temperature_greedy(p.temperature)) {   // (a NaN or tiny temperature too: kSamplerMinTemperature)\n        // Without penalties"
+            sampler[index] = (anchor, anchor)
+    # Strata's own token mask can resample after Q4LP. Reject overlapping masks.
+    _, verify = specs["engine/src/core/verify.cpp"]
+    for index, (old, new) in enumerate(verify):
+        if "!head_sampling_ || measure" in new:
+            verify[index] = (old, new.replace("!head_sampling_ || measure", "!head_sampling_ || tmask_on || measure"))
+
+
+def _linear_verifier_wrapper() -> str:
+    return (
+        "                auto q4lp_run_ver = [&]() -> bool {\n"
+        "                    q4lp_bad_rows = 0u;\n"
+        "                    if (!q4lp_active_policy) return ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
+        "                    auto q4lp_w = qwen4::strata_bridge::preview_window(*q4lp_active_policy, q4lp_ch_state, window.data(), T, merged, produced_n, max_new, req_lang_mthr, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, req_lang_margin, &q4lp_tel, q4lp_tool, q4lp_think, &q4lp_bad_rows);\n"
+        "                    qwen4::strata_bridge::WindowScope q4lp_scope(&q4lp_w);\n"
+        "                    return ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
+        "                };\n"
+    )
+
+
+def _patch_0193_decode(seg: str, wrapper: str) -> str:
+    name = "engine/src/program/generate.cpp 0.1.93"
+    code = re.sub(r"//[^\n]*", "", seg)
+    linear = "ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err)"
+    if len(_VER_RUN_CALL_RE.findall(code)) != 2 or seg.count(linear) != 2:
+        raise ValueError(f"{name}: unexpected ver.run or OOM retry")
+    for method in ("run_tree16", "run_slot_rows", "commit_slot_prefixes", "commit_tree16"):
+        if len(re.findall(rf"\bver\s*\.\s*{method}\s*\(", code)) != 1:
+            raise ValueError(f"{name}: unexpected {method} count")
+    # Slot rows use a separate KV layout. Never redirect them into a solo verifier.
+    guard = (
+        "\n                if (q4lp_active_policy && (indexed || batch_direct_slot || srv_round_tree)) {\n"
+        '                    std::printf("ERR q4lp: unsupported non-linear verification\\n");\n'
+        "                    return 1;\n                }"
+    )
+    gates = [
+        "const bool srv_mtp_tree = serve_ubtree_ready && ",
+        "const bool srv_ubtree_req = !batch_direct_slot && serve_ubtree_ready && ",
+    ]
+    seg = _sub1(seg, [(gate, gate.replace("= ", "= !q4lp_active_policy && ")) for gate in gates], name)
+    seg = seg.replace(linear, "q4lp_run_ver()")
+    return _sub1(seg, [(_STRATA_0193_INIT, wrapper + _STRATA_0193_INIT + guard)], name)
 
 
 def _patch_generate_ver_run(src: str) -> str:
-    """Patch generate.cpp serve decode ver.run() call site(s) for Strata 0.1.75.1/0.1.76 or 0.1.77.
+    """Patch Strata's serve decode call sites, including the 0.1.81 and 0.1.93 linear fallbacks.
 
     Scoped to the serve serial decode slice [pl_commit_async .. YIELDED] and fail-closed if ANY
     extra/unrecognized `ver.run(...)` call appears inside that slice (preventing unscoped bypasses).
@@ -218,36 +320,47 @@ def _patch_generate_ver_run(src: str) -> str:
     old_0177_retry = "                    run_ok = ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);"
     n_75 = seg.count(old_01751)
     n_77 = seg.count(old_0177_init)
+    n_81 = seg.count(_STRATA_0181_INIT)
     total_ver_runs = len(_VER_RUN_CALL_RE.findall(seg))
 
-    if n_77 == 1 and n_75 == 0:
+    if _STRATA_0193_INIT in seg:
+        seg = _patch_0193_decode(seg, _linear_verifier_wrapper())
+        return src[:pl_pos] + seg + src[yd_pos:]
+    if n_77 + n_81 == 1 and n_75 == 0:
+        initial = _STRATA_0181_INIT if n_81 else old_0177_init
+        version = "0.1.81" if n_81 else "0.1.77"
         n_retry = seg.count(old_0177_retry)
         if n_retry != 1:
             raise ValueError(
-                f"engine/src/program/generate.cpp: expected 1 Strata 0.1.77 OOM retry ver.run match (found {n_retry})"
+                f"engine/src/program/generate.cpp: expected 1 Strata {version} OOM retry ver.run match (found {n_retry})"
             )
-        init_pos = seg.index(old_0177_init)
+        init_pos = seg.index(initial)
         retry_pos = seg.index(old_0177_retry)
         if retry_pos <= init_pos:
-            raise ValueError("engine/src/program/generate.cpp: Strata 0.1.77 retry ver.run precedes initial call")
+            raise ValueError(f"engine/src/program/generate.cpp: Strata {version} retry ver.run precedes initial call")
         if total_ver_runs != 2:
             raise ValueError(
-                f"engine/src/program/generate.cpp: unexpected extra ver.run() call in Strata 0.1.77 decode slice (found {total_ver_runs}, expected 2)"
+                f"engine/src/program/generate.cpp: unexpected extra ver.run() call in Strata {version} decode slice (found {total_ver_runs}, expected 2)"
             )
-        new_0177_init = (
-            "                auto q4lp_run_ver = [&]() -> bool {\n"
-            "                    q4lp_bad_rows = 0u;\n"
-            "                    if (!q4lp_active_policy) return ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
-            "                    auto q4lp_w = qwen4::strata_bridge::preview_window(*q4lp_active_policy, q4lp_ch_state, window.data(), T, merged, produced_n, max_new, req_lang_mthr, q4lp_extra_allow.empty() ? nullptr : &q4lp_extra_allow, req_lang_margin, &q4lp_tel, q4lp_tool, q4lp_think, &q4lp_bad_rows);\n"
-            "                    qwen4::strata_bridge::WindowScope q4lp_scope(&q4lp_w);\n"
-            "                    return ver.run(T, window.data(), p, decode_pool_fn, win_pool_user, outv.data(), err);\n"
-            "                };\n"
-            "                bool run_ok = q4lp_run_ver();"
-        )
-        seg = seg.replace(old_0177_init, new_0177_init, 1)
+        replacement = _linear_verifier_wrapper()
+        if n_81:
+            if len(re.findall(r"\bver\s*\.\s*run_tree16\s*\(", seg)) != 1:
+                raise ValueError("engine/src/program/generate.cpp: unexpected run_tree16 call in Strata 0.1.81 decode slice")
+            # Gate both the MTP tree producer and the shared tree verification path.
+            seg = _sub1(seg, [(
+                f"const bool {flag} = serve_ubtree_ready && ",
+                f"const bool {flag} = !q4lp_active_policy && serve_ubtree_ready && ",
+            ) for flag in ("srv_mtp_tree", "srv_ubtree_req")], "engine/src/program/generate.cpp tree gates")
+            replacement += (
+                "                bool run_ok = srv_round_tree\n" + _STRATA_TREE_RUN
+                + "                    : q4lp_run_ver();"
+            )
+        else:
+            replacement += "                bool run_ok = q4lp_run_ver();"
+        seg = seg.replace(initial, replacement, 1)
         seg = seg.replace(old_0177_retry, "                    run_ok = q4lp_run_ver();", 1)
         return src[:pl_pos] + seg + src[yd_pos:]
-    if n_75 == 1 and n_77 == 0:
+    if n_75 == 1 and n_77 == n_81 == 0:
         if total_ver_runs != 1:
             raise ValueError(
                 f"engine/src/program/generate.cpp: unexpected extra ver.run() call in Strata 0.1.75.1 decode slice (found {total_ver_runs}, expected 1)"
@@ -265,12 +378,12 @@ def _patch_generate_ver_run(src: str) -> str:
         seg = seg.replace(old_01751, new_01751, 1)
         return src[:pl_pos] + seg + src[yd_pos:]
     raise ValueError(
-        f"engine/src/program/generate.cpp: expected unique Strata 0.1.75.1 or 0.1.77 ver.run anchor (found legacy={n_75}, v0177={n_77})"
+        f"engine/src/program/generate.cpp: expected a unique Strata ver.run anchor (found legacy={n_75}, v0177={n_77}, v0181={n_81})"
     )
 
 
 def patch_strata_01751(strata_root: Path, *, server_only_text: str | None = None) -> dict[str, str]:
-    """Generate COMPLETE compilable Strata 0.1.75.1 - 0.1.77 (v0.2.29) 5-file zero-copy GPU enforcement patch.
+    """Generate the five-file GPU policy patch for Strata 0.1.75.1–0.1.93.
 
     Covers:
     1. engine/include/strata/kernels/sampler.hpp: SamplerParams.q4lp_strict + q4lp_apply_mask_and_sample_gpu decl
@@ -1024,11 +1137,20 @@ void q4lp_read_and_reset_gpu_telemetry(uint64_t* forbid_top1_blocked, uint64_t* 
 
     if server_only_text is not None:
         _, spairs = specs["terminal/serve/server.py"]
+        _adapt_server_specs(spairs, server_only_text)
         patched_srv = _sub1(server_only_text, spairs, "terminal/serve/server.py")
         ast.parse(patched_srv, filename="terminal/serve/server.py")
         return {"terminal/serve/server.py": patched_srv}
 
-    out = {rel: prefix + _sub1((strata_root / rel).read_text(encoding="utf-8"), pairs, rel) for rel, (prefix, pairs) in specs.items()}
+    sources = {rel: (strata_root / rel).read_text(encoding="utf-8") for rel in specs}
+    server = "terminal/serve/server.py"
+    _adapt_server_specs(specs[server][1], sources[server])
+    generate = "engine/src/program/generate.cpp"
+    if _STRATA_0193_INIT in sources[generate]:
+        _adapt_strata_0193_specs(specs)
+    elif _STRATA_0181_INIT in sources[generate]:
+        _adapt_strata_0181_specs(specs)
+    out = {rel: prefix + _sub1(sources[rel], pairs, rel) for rel, (prefix, pairs) in specs.items()}
     out["engine/src/program/generate.cpp"] = _patch_generate_ver_run(out["engine/src/program/generate.cpp"])
     scu = out["engine/src/kernels/cuda/sampler.cu"]
     ns_end = "}  // namespace strata::kernels"
