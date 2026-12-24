@@ -2,7 +2,7 @@
 
 <h1 align="center">qwen4-35B-lang-output</h1>
 
-<p align="center">Zero-overhead UTF-8 byte-level DFA (<code>q4lp-profile-v4</code>) + GPU L2 bitset (&lt;124 KiB) + Theorem 4 fast-path + Margin-Aware MTHR + <code>CHAN_THINK</code> &amp; <code>CH_TOOL</code> channel separation for <strong>Qwen4-35B-A3B on Strata 0.1.75.1–0.1.77</strong> (MTP &amp; DFlash2). Blocks cross-script leaks across 16 profiles with zero weight changes.</p>
+<p align="center">Zero-overhead UTF-8 byte-level DFA (<code>q4lp-profile-v4</code>) + GPU L2 bitset (&lt;124 KiB) + Theorem 4 fast-path + Margin-Aware MTHR + <code>CHAN_THINK</code> &amp; <code>CH_TOOL</code> channel separation for <strong>Qwen4-35B-A3B on Strata 0.1.75.1–0.1.93</strong> (MTP &amp; DFlash2). Blocks cross-script leaks across 16 profiles with zero weight changes.</p>
 
 <p align="center">
   <a href="https://burntgogi.github.io/qwen4-35B-lang-output/"><img src="docs/assets/infographic-en.png" width="100%" alt="qwen4-35B-lang-output v0.3.0 overview"></a>
@@ -32,7 +32,9 @@
 
 ## Quick Start
 
-Requires Linux, CUDA (`nvcc` 12.x/13.x), CMake, Ninja/Make, Git, Python 3.12+, and a working Strata `0.1.75.1–0.1.77` checkout + Qwen4 pack.
+Requires Linux, CUDA (`nvcc` 12.x/13.x), CMake, Ninja/Make, Git, Python 3.12+, and a working Strata `0.1.75.1–0.1.93` checkout + Qwen4 pack.
+
+The five-file patch was checked against each engine source version from `0.1.77` through `0.1.93`. V100 CUDA builds were tested for `0.1.81` and `0.1.93`. From `0.1.81` onward, active policies use linear verification, including out-of-memory retries. Other requests retain native Tree16 eligibility. On `0.1.89–0.1.93`, protected requests require single-slot execution and reject direct slot verification and concurrent token masks.
 
 ```bash
 # 1. Prepare isolated runtime & compile .q4lp tables (original Strata checkout stays untouched)

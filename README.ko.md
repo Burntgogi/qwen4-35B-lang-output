@@ -2,7 +2,7 @@
 
 <h1 align="center">qwen4-35B-lang-output</h1>
 
-<p align="center"><strong>Strata 0.1.75.1–0.1.77</strong>(MTP·Qwen4 DFlash2)에서 모델 가중치를 건드리지 않고 16개 프로파일의 이질 스크립트 혼입을 0%로 차단하는 UTF-8 바이트 DFA(<code>q4lp-profile-v4</code>) + GPU L2 비트셋(&lt;124 KiB) + Theorem 4 Fast-Path + Margin-Aware MTHR + <code>CHAN_THINK</code>·<code>CH_TOOL</code> 채널 분리 애드온.</p>
+<p align="center"><strong>Strata 0.1.75.1–0.1.93</strong>(MTP·Qwen4 DFlash2)에서 모델 가중치를 건드리지 않고 16개 프로파일의 이질 스크립트 혼입을 0%로 차단하는 UTF-8 바이트 DFA(<code>q4lp-profile-v4</code>) + GPU L2 비트셋(&lt;124 KiB) + Theorem 4 Fast-Path + Margin-Aware MTHR + <code>CHAN_THINK</code>·<code>CH_TOOL</code> 채널 분리 애드온.</p>
 
 <p align="center">
   <a href="https://burntgogi.github.io/qwen4-35B-lang-output/index.ko.html"><img src="docs/assets/infographic-ko.png" width="100%" alt="qwen4-35B-lang-output v0.3.0 요약 인포그래픽"></a>
@@ -32,7 +32,9 @@
 
 ## 빠른 시작
 
-Linux, CUDA(`nvcc` 12.x/13.x), CMake, Ninja/Make, Git, Python 3.12+ 및 Strata `0.1.75.1–0.1.77` 체크아웃·Qwen4 팩이 필요합니다.
+Linux, CUDA(`nvcc` 12.x/13.x), CMake, Ninja/Make, Git, Python 3.12+ 및 Strata `0.1.75.1–0.1.93` 체크아웃·Qwen4 팩이 필요합니다.
+
+엔진 `0.1.77`부터 `0.1.93`까지 각 버전의 소스 파일 5개에 패치를 적용해 확인했습니다. V100 CUDA 빌드는 `0.1.81`과 `0.1.93`에서 확인했습니다. `0.1.81`부터 정책이 활성화된 요청은 메모리 부족으로 재시도할 때도 선형 검증을 사용합니다. 그 외 요청은 Strata의 기본 조건에 따라 Tree16을 사용할 수 있습니다. `0.1.89–0.1.93`의 정책 적용 경로는 단일 슬롯을 대상으로 하며 직접 슬롯 검증과 별도 토큰 마스크 조합은 지원하지 않습니다.
 
 ```bash
 # 1. 격리 런타임 준비 및 .q4lp 테이블 컴파일 (원본 Strata 체크아웃 무변경)
